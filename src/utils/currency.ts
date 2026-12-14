@@ -1,9 +1,25 @@
-import type { CurrencyCode, FxSnapshot } from "../types.js";
+import type { AppState, CurrencyCode, Expense, FxSnapshot, Group, Settlement } from "../types.js";
 
 export const LEGACY_CURRENCY = "CAD" as const;
 
 export function normalizedCurrency(value?: string): CurrencyCode {
   return /^[A-Za-z]{3}$/.test(value ?? "") ? value!.toUpperCase() : LEGACY_CURRENCY;
+}
+
+export function groupCurrency(defaultCurrency: AppState["defaultCurrency"], group?: Pick<Group, "homeCurrency">): CurrencyCode {
+  return normalizedCurrency(group?.homeCurrency ?? defaultCurrency);
+}
+
+export function expenseCurrency(state: AppState, expense: Expense): CurrencyCode {
+  return expense.homeCurrency
+    ? normalizedCurrency(expense.homeCurrency)
+    : groupCurrency(state.defaultCurrency, state.groups.find((group) => group.id === expense.groupId));
+}
+
+export function settlementCurrency(state: AppState, settlement: Settlement): CurrencyCode {
+  return settlement.currency
+    ? normalizedCurrency(settlement.currency)
+    : groupCurrency(state.defaultCurrency, state.groups.find((group) => group.id === settlement.groupId));
 }
 
 /** Converts a finite decimal string to an integer fraction without Number math. */

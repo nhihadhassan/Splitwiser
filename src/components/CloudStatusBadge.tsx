@@ -7,6 +7,10 @@ const STATUS_COPY: Record<CloudStatus, { label: string; detail: string }> = {
     label: "Local only",
     detail: "This synthetic development workspace stays on this device.",
   },
+  offline: {
+    label: "Offline",
+    detail: "You’re viewing the saved ledger. Changes sync when you reconnect.",
+  },
   connecting: {
     label: "Connecting…",
     detail: "Connecting this ledger to its online copy.",
@@ -33,9 +37,12 @@ export function CloudStatusBadge() {
   const { cloud } = useStore();
   const [open, setOpen] = useState(false);
   const copy = STATUS_COPY[cloud.status];
-  const detail = cloud.status === "saving" && cloud.pendingCount > 0
-    ? `Saving ${cloud.pendingCount} ${cloud.pendingCount === 1 ? "change" : "changes"} online.`
-    : copy.detail;
+  let detail = copy.detail;
+  if (cloud.pendingCount > 0) {
+    const changes = `${cloud.pendingCount} ${cloud.pendingCount === 1 ? "change" : "changes"}`;
+    if (cloud.status === "saving") detail = `Saving ${changes} online.`;
+    if (cloud.status === "offline") detail = `${changes} waiting to sync when you reconnect.`;
+  }
 
   return (
     <>
@@ -68,7 +75,7 @@ export function CloudStatusBadge() {
           ) : undefined}
         >
           <div className="cloud-status-dialog-content">
-            <p>{cloud.error ?? detail}</p>
+            <p>{cloud.status === "offline" ? detail : cloud.error ?? detail}</p>
             {cloud.lastSavedAt && <small>Last saved {new Date(cloud.lastSavedAt).toLocaleString()}</small>}
           </div>
         </Modal>

@@ -96,15 +96,15 @@ export function DatePicker({
   const selected = useMemo(() => parseDate(value), [value]);
   const minimum = useMemo(() => parseDate(min), [min]);
   const maximum = useMemo(() => parseDate(max), [max]);
-  const initialMonth = selected ?? minimum ?? new Date();
   const [open, setOpen] = useState(false);
-  const [visibleMonth, setVisibleMonth] = useState(
-    () => new Date(initialMonth.getFullYear(), initialMonth.getMonth(), 1),
-  );
   const [focusedDate, setFocusedDate] = useState<Date>(() => selected ?? minimum ?? new Date());
+  const year = focusedDate.getFullYear();
+  const month = focusedDate.getMonth();
+  const visibleMonth = useMemo(() => new Date(year, month, 1), [year, month]);
   const rootRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const moveFocusToDay = useRef(false);
   const today = useMemo(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -136,21 +136,15 @@ export function DatePicker({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
-    const focusDate = clampDate(selected ?? today, minimum, maximum);
-    setFocusedDate(focusDate);
-    setVisibleMonth(new Date(focusDate.getFullYear(), focusDate.getMonth(), 1));
-  }, [maximum, minimum, open, selected, today]);
-
-  useEffect(() => {
-    if (!open) return;
+    if (!open || !moveFocusToDay.current) return;
     const frame = window.requestAnimationFrame(() => {
+      moveFocusToDay.current = false;
       popoverRef.current
         ?.querySelector<HTMLButtonElement>(`[data-date="${formatValue(focusedDate)}"]`)
         ?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [focusedDate, open, visibleMonth]);
+  }, [focusedDate, open]);
 
   useEffect(() => {
     if (!open || !inline) return;
@@ -192,9 +186,12 @@ export function DatePicker({
     year: "numeric",
   }).format(visibleMonth);
 
-  function moveMonth(offset: number) {
-    setVisibleMonth((current) => new Date(current.getFullYear(), current.getMonth() + offset, 1));
+  function monthButtonTarget(offset: number) {
+    const target = clampDate(addMonths(focusedDate, offset), minimum, maximum);
+    return target.getMonth() !== month || target.getFullYear() !== year ? target : null;
   }
+  const previousMonth = monthButtonTarget(-1);
+  const nextMonth = monthButtonTarget(1);
 
   function choose(date: Date) {
     onChange(formatValue(date));
@@ -210,8 +207,9 @@ export function DatePicker({
 
   function moveDateFocus(date: Date) {
     const nextDate = clampDate(date, minimum, maximum);
+    if (sameDay(nextDate, focusedDate)) return;
+    moveFocusToDay.current = true;
     setFocusedDate(nextDate);
-    setVisibleMonth(new Date(nextDate.getFullYear(), nextDate.getMonth(), 1));
   }
 
   function handleDayKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, date: Date) {
@@ -243,7 +241,15 @@ export function DatePicker({
         className="date-picker-trigger"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => {
+          if (open) {
+            closePicker();
+            return;
+          }
+          moveFocusToDay.current = true;
+          setFocusedDate(clampDate(selected ?? today, minimum, maximum));
+          setOpen(true);
+        }}
       >
         <CalendarGlyph />
         <span className={selected ? undefined : "date-picker-placeholder"}>{displayDate}</span>
@@ -252,9 +258,9 @@ export function DatePicker({
       {open && (
         <div ref={popoverRef} className="date-picker-popover" role="dialog" aria-label={dialogLabel}>
           <header>
-            <button type="button" aria-label="Previous month" onClick={() => moveMonth(-1)}><Chevron direction="left" /></button>
-            <strong>{monthLabel}</strong>
-            <button type="button" aria-label="Next month" onClick={() => moveMonth(1)}><Chevron direction="right" /></button>
+            <button type="button" aria-label="Previous month" aria-disabled={!previousMonth} onClick={() => { if (previousMonth) setFocusedDate(previousMonth); }}><Chevron direction="left" /></button>
+            <strong aria-live="polite">{monthLabel}</strong>
+            <button type="button" aria-label="Next month" aria-disabled={!nextMonth} onClick={() => { if (nextMonth) setFocusedDate(nextMonth); }}><Chevron direction="right" /></button>
           </header>
           <div className="date-picker-grid" role="grid" aria-label={monthLabel}>
             <div className="date-picker-weekdays" role="row">
@@ -274,7 +280,7 @@ export function DatePicker({
                       aria-selected={sameDay(day, selected)}
                       tabIndex={!isUnavailable(day) && sameDay(day, focusedDate) ? 0 : -1}
                       disabled={isUnavailable(day)}
-                      onFocus={() => setFocusedDate(day)}
+                      onFocus={() => { if (!sameDay(day, focusedDate)) setFocusedDate(day); }}
                       onKeyDown={(event) => handleDayKeyDown(event, day)}
                       onClick={() => choose(day)}
                     >

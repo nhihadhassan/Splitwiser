@@ -346,6 +346,15 @@ a {
   font-size: 12px;
 }
 
+.nav-amounts {
+  display: grid;
+  gap: 3px;
+  text-align: right;
+}
+
+.nav-amounts .pos { color: var(--color-positive); }
+.nav-amounts .neg { color: var(--color-negative); }
+
 .unread-badge {
   display: inline-grid;
   min-width: 18px;
@@ -720,6 +729,23 @@ a {
 
 .overview-totals > div {
   padding: 4px 0 0;
+}
+
+.overview-totals + .overview-totals {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border-default);
+}
+
+.friend-currency-balance {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.friend-currency-balance + .friend-currency-balance {
+  margin-top: 12px;
 }
 
 .overview-totals span {
@@ -1610,6 +1636,16 @@ a {
   padding: 18px;
 }
 
+.expense-form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .modal-description {
   color: var(--color-text-secondary);
   line-height: 1.65;
@@ -1711,7 +1747,7 @@ a {
 
 .date-picker-trigger {
   width: 100%;
-  min-height: 42px;
+  min-height: 44px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -1757,7 +1793,7 @@ a {
 
 .date-picker-popover header {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
   gap: 6px;
   margin-bottom: 8px;
@@ -1772,14 +1808,19 @@ a {
 
 .date-picker-popover header button,
 .date-picker-popover footer button {
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 44px;
+  min-height: 44px;
   display: inline-grid;
   place-items: center;
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
   background: var(--color-bg-subtle);
+}
+
+.date-picker-popover button[aria-disabled="true"] {
+  opacity: var(--button-disabled-opacity);
+  cursor: not-allowed;
 }
 
 .date-picker-popover header button:hover,
@@ -2585,12 +2626,18 @@ a {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .date-picker-popover {
+  .date-picker-popover,
+  .group-date-pair .date-picker-inline .date-picker-popover {
     position: static;
     width: 100%;
     margin-top: 7px;
+    padding-inline: 6px;
   }
 
+  .date-picker-days button {
+    min-height: 44px;
+    aspect-ratio: auto;
+  }
   .filter-bar input,
   .filter-bar select {
     width: 100%;
@@ -2874,16 +2921,44 @@ a {
 .reaction-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 8px;
 }
 
 .reaction-row button {
-  min-height: 30px;
+  min-height: 44px;
+  min-width: 44px;
   border: 1px solid var(--color-border-default);
   border-radius: 999px;
   padding: 3px 8px;
   color: var(--color-text-secondary);
   background: transparent;
+}
+
+@media (max-width: 420px) {
+  .modal-backdrop:has(.date-picker) {
+    padding-inline: 3px;
+  }
+
+  .date-picker-popover,
+  .group-date-pair .date-picker-inline .date-picker-popover {
+    width: auto;
+    margin-inline: -18px;
+    padding-inline: 0;
+  }
+
+  .date-picker-popover header,
+  .date-picker-popover footer {
+    margin-inline: 8px;
+  }
+
+  .date-picker-week,
+  .date-picker-weekdays {
+    gap: 0;
+  }
+
+  .date-picker-days button:focus-visible {
+    outline-offset: -2px;
+  }
 }
 
 .reaction-row button[aria-pressed="true"] {

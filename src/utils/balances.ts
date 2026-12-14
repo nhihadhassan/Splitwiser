@@ -1,5 +1,6 @@
-import type { AppState, Expense, Settlement } from "../types.js";
+import type { AppState, CurrencyCode, Expense, Settlement } from "../types.js";
 import { splitByWeights } from "./money.js";
+import { expenseCurrency, settlementCurrency } from "./currency.js";
 
 /**
  * Pairwise ledger: ledger[a][b] = cents that `a` owes `b` (net, >= 0 on one
@@ -57,21 +58,34 @@ function applySettlement(ledger: PairwiseLedger, settlement: Settlement) {
   addDebt(ledger, settlement.toId, settlement.fromId, settlement.amount);
 }
 
-/** Build the pairwise ledger for a scope (a group, non-group only, or everything). */
+/** Build the pairwise ledger for a single group, which has one home currency. */
 export function buildLedger(
   state: AppState,
-  scope: { groupId?: string | null } = {},
+  scope: { groupId: string },
 ): PairwiseLedger {
   const ledger: PairwiseLedger = new Map();
-  const inScope = (groupId: string | null) =>
-    scope.groupId === undefined ? true : groupId === scope.groupId;
   for (const expense of state.expenses) {
-    if (inScope(expense.groupId)) applyExpense(ledger, expense);
+    if (expense.groupId === scope.groupId) applyExpense(ledger, expense);
   }
   for (const settlement of state.settlements) {
-    if (inScope(settlement.groupId)) applySettlement(ledger, settlement);
+    if (settlement.groupId === scope.groupId) applySettlement(ledger, settlement);
   }
   return ledger;
+}
+
+/** Keep like currencies together before netting debts across groups. */
+export function buildLedgersByCurrency(state: AppState): Map<CurrencyCode, PairwiseLedger> {
+  const ledgers = new Map<CurrencyCode, PairwiseLedger>();
+  function ledgerFor(currency: CurrencyCode): PairwiseLedger {
+    const existing = ledgers.get(currency);
+    if (existing) return existing;
+    const ledger: PairwiseLedger = new Map();
+    ledgers.set(currency, ledger);
+    return ledger;
+  }
+  for (const expense of state.expenses) applyExpense(ledgerFor(expenseCurrency(state, expense)), expense);
+  for (const settlement of state.settlements) applySettlement(ledgerFor(settlementCurrency(state, settlement)), settlement);
+  return ledgers;
 }
 
 /** Net balance per person: positive = is owed money, negative = owes money. */

@@ -1,15 +1,27 @@
-import type { AppState, MutationCommand } from "./types";
+import type { AppState, MutationCommand, SessionProfile } from "./types";
 import { applyFinancialMutation } from "./domain";
 
 const DATABASE_NAME = "splitwiser-private-v3";
 const STORE_NAME = "accounts";
+const accountWrites = new Map<string, Promise<void>>();
 
 export interface OfflineAccountRecord {
   accountId: string;
   revision: number;
   state: AppState;
   outbox: MutationCommand[];
+  session?: SessionProfile;
   updatedAt: number;
+}
+
+export function cachedSessionFor(record: OfflineAccountRecord, accountId: string): SessionProfile | null {
+  if (record.accountId !== accountId || record.session?.accountId !== accountId) return null;
+  const session = record.session;
+  return record.state.people.some((person) => person.id === session.personId) ? session : null;
+}
+
+export function rebaseOfflineOutbox(commands: MutationCommand[], revision: number): MutationCommand[] {
+  return commands.map((command, index) => ({ ...command, baseRevision: revision + index }));
 }
 
 export function replayOfflineOutbox(state: AppState, commands: MutationCommand[], actorPersonId: string): AppState {
@@ -20,9 +32,25 @@ export function replayOfflineOutbox(state: AppState, commands: MutationCommand[]
 }
 
 export function cancelQueuedExpenseCreate(commands: MutationCommand[], commandId: string): { commands: MutationCommand[]; expenseId: string | null } {
-  const command = commands.find((item) => item.id === commandId);
+  const index = commands.findIndex((item) => item.id === commandId);
+  const command = commands[index];
   if (!command || command.mutation.type !== "addExpense") return { commands, expenseId: null };
-  return { commands: commands.filter((item) => item.id !== commandId), expenseId: command.mutation.expense.id };
+  const expenseId = command.mutation.expense.id;
+  const remaining = commands.slice(index + 1).filter(({ mutation }) => {
+    switch (mutation.type) {
+      case "updateExpense":
+      case "updateLinkedExpense":
+        return mutation.expense.id !== expenseId;
+      case "deleteExpense":
+        return mutation.expenseId !== expenseId;
+      default:
+        return true;
+    }
+  });
+  return {
+    commands: [...commands.slice(0, index), ...rebaseOfflineOutbox(remaining, command.baseRevision)],
+    expenseId,
+  };
 }
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -42,9 +70,10 @@ async function transaction<T>(mode: IDBTransactionMode, operation: (store: IDBOb
   const database = await openDatabase();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const request = operation(database.transaction(STORE_NAME, mode).objectStore(STORE_NAME));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error("Offline storage request failed."));
+      const transaction = database.transaction(STORE_NAME, mode);
+      const request = operation(transaction.objectStore(STORE_NAME));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error ?? new Error("Offline storage request failed."));
     });
   } finally {
     database.close();
@@ -52,13 +81,25 @@ async function transaction<T>(mode: IDBTransactionMode, operation: (store: IDBOb
 }
 
 export async function loadOfflineAccount(accountId: string): Promise<OfflineAccountRecord | null> {
+  await accountWrites.get(accountId)?.catch(() => undefined);
   return (await transaction("readonly", (store) => store.get(accountId))) ?? null;
 }
 
+async function writeAccount<T>(accountId: string, operation: (store: IDBObjectStore) => IDBRequest<T>): Promise<void> {
+  const previous = accountWrites.get(accountId) ?? Promise.resolve();
+  const write = previous.catch(() => undefined).then(async () => { await transaction("readwrite", operation); });
+  accountWrites.set(accountId, write);
+  try {
+    await write;
+  } finally {
+    if (accountWrites.get(accountId) === write) accountWrites.delete(accountId);
+  }
+}
+
 export async function saveOfflineAccount(record: OfflineAccountRecord): Promise<void> {
-  await transaction("readwrite", (store) => store.put(record));
+  await writeAccount(record.accountId, (store) => store.put(record));
 }
 
 export async function clearOfflineAccount(accountId: string): Promise<void> {
-  await transaction("readwrite", (store) => store.delete(accountId));
+  await writeAccount(accountId, (store) => store.delete(accountId));
 }

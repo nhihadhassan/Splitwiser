@@ -34,7 +34,7 @@ export async function mutationRequestBody(command: MutationCommand): Promise<{ b
 
 async function authorizedHeaders(getToken: TokenProvider): Promise<HeadersInit> {
   const token = await getToken();
-  if (!token) throw new CloudSyncError("Sign in is required.", 401);
+  if (!token) throw new Error("Could not connect to your sign-in session.");
   return { Authorization: `Bearer ${token}` };
 }
 
@@ -49,7 +49,7 @@ export async function loadAuthorizedState(getToken: TokenProvider, signal?: Abor
   return response.json() as Promise<AuthorizedSnapshot>;
 }
 
-export async function sendMutation(getToken: TokenProvider, command: MutationCommand): Promise<AuthorizedSnapshot> {
+export async function sendMutation(getToken: TokenProvider, command: MutationCommand, signal?: AbortSignal): Promise<AuthorizedSnapshot> {
   const payload = await mutationRequestBody(command);
   const response = await fetch("/api/mutations", {
     method: "POST",
@@ -58,6 +58,7 @@ export async function sendMutation(getToken: TokenProvider, command: MutationCom
       "Content-Type": payload.contentType,
     },
     body: payload.body,
+    signal,
   });
   if (!response.ok) throw await responseError(response);
   return response.json() as Promise<AuthorizedSnapshot>;

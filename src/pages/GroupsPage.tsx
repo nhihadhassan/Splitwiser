@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useStore } from "../store";
 import { buildLedger, netBalances } from "../utils/balances";
+import { groupCurrency } from "../utils/currency";
 import { formatMoney } from "../utils/money";
 import { Avatar } from "../components/Avatar";
 import { DeferredAddExpenseModal, preloadAddExpenseModal } from "../components/DeferredAddExpenseModal";
@@ -22,7 +23,7 @@ export function GroupsPage() {
         const net = netBalances(ledger);
         const myBalance = net.get(currentPersonId) ?? 0;
         const total = expenses.reduce((sum, expense) => sum + expense.amount, 0);
-        return { group, expenses, myBalance, total };
+        return { group, expenses, myBalance, total, currency: groupCurrency(state.defaultCurrency, group) };
       }),
     [currentPersonId, state, showClosed],
   );
@@ -47,7 +48,7 @@ export function GroupsPage() {
           </div>
         ) : (
           <div className="group-grid">
-            {groups.map(({ group, expenses, myBalance, total }) => (
+            {groups.map(({ group, expenses, myBalance, total, currency }) => (
               <article key={group.id} className="ledger-card">
                 <div className="ledger-card-top">
                   <span className="ledger-icon"><GroupBadge type={group.type} name={group.name} icon={group.icon} /></span>
@@ -61,14 +62,12 @@ export function GroupsPage() {
                 <div className="ledger-stats">
                   <div>
                     <span>Total</span>
-                    <strong>{formatMoney(total)}</strong>
+                    <strong>{formatMoney(total, currency)}</strong>
                   </div>
                   <div>
                     <span>Your balance</span>
                     <strong className={myBalance > 0 ? "pos" : myBalance < 0 ? "neg" : "zero"}>
-                      {myBalance === 0
-                        ? "$0.00"
-                        : `${myBalance > 0 ? "+" : "-"}${formatMoney(Math.abs(myBalance))}`}
+                      {myBalance > 0 && "+"}{formatMoney(myBalance, currency)}
                     </strong>
                   </div>
                 </div>

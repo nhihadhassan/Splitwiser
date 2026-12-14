@@ -2,19 +2,20 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSearchParams } from "react-router-dom";
 import { useStore } from "../store";
-import { balancesWith, buildLedger, netBalances } from "../utils/balances";
+import { balancesWith, buildLedger, buildLedgersByCurrency, netBalances } from "../utils/balances";
+import { expenseCurrency, groupCurrency } from "../utils/currency";
 import { formatMoney } from "../utils/money";
 import { Avatar } from "../components/Avatar";
 import { relativeTime } from "../utils/dates";
 import { CategoryIcon, GroupBadge, NavIcon } from "../components/Icons";
-import { SettleUpModal } from "../components/SettleUpModal";
+import { SettleUpModal, type SettlementPrefill } from "../components/SettleUpModal";
 import { loadSocial } from "../social";
 import { periodMeta } from "../reconciliation";
 
 export function Dashboard() {
   const { state, peopleById, currentPersonId, session, getToken } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [settling, setSettling] = useState<null | { fromId: string; toId: string; amount: number }>(null);
+  const [settling, setSettling] = useState<SettlementPrefill | null>(null);
   const [unreadSocial, setUnreadSocial] = useState<number | null>(null);
 
   useEffect(() => {
@@ -30,24 +31,16 @@ export function Dashboard() {
     }
   }
 
-  const balances = useMemo(() => {
-    const ledger = buildLedger(state);
-    return balancesWith(ledger, currentPersonId);
-  }, [currentPersonId, state]);
-
-  const owedToMe = [...balances.entries()].filter(([, v]) => v > 0);
-  const iOwe = [...balances.entries()].filter(([, v]) => v < 0);
-  const totalOwedToMe = owedToMe.reduce((sum, [, v]) => sum + v, 0);
-  const totalIOwe = iOwe.reduce((sum, [, v]) => sum - v, 0);
-  const groupCurrencies = new Set(myGroupCurrencies(state, currentPersonId));
-  const singleCurrency = groupCurrencies.size <= 1;
-  const overallBalance = totalOwedToMe - totalIOwe;
+  const balances = useMemo(() => Array.from(buildLedgersByCurrency(state), ([currency, ledger]) => ({
+    currency,
+    people: Array.from(balancesWith(ledger, currentPersonId), ([id, value]) => ({ id, value }))
+      .sort((a, b) => Math.abs(b.value) - Math.abs(a.value)),
+  })).filter(({ people }) => people.length > 0), [currentPersonId, state]);
+  const summaries = balances.length ? balances : [{ currency: groupCurrency(state.defaultCurrency), people: [] }];
+  const openBalances = balances.flatMap(({ currency, people }) => people.map((person) => ({ ...person, currency })));
   const recentExpenses = [...state.expenses]
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, 4);
-  const openBalances = [...balances.entries()]
-    .filter(([, value]) => value !== 0)
-    .sort(([, a], [, b]) => Math.abs(b) - Math.abs(a));
   const myGroups = state.groups
     .filter((group) => group.memberIds.includes(currentPersonId))
     .map((group) => {
@@ -101,27 +94,29 @@ export function Dashboard() {
           <Link to="/settlements">Settlements</Link>
         </div>
 
-        <div className="overview-totals">
-          <div className="overview-total-primary">
-            <span>Overall balance</span>
-            <strong className={overallBalance > 0 ? "pos" : overallBalance < 0 ? "neg" : "zero"}>
-              {singleCurrency ? `${overallBalance > 0 ? "+" : overallBalance < 0 ? "-" : ""}${formatMoney(Math.abs(overallBalance))}` : "By currency"}
-            </strong>
-            {!singleCurrency && <small>Balances stay separate when groups use different home currencies.</small>}
-          </div>
-          <div>
-            <span>You are owed</span>
-            <strong className={totalOwedToMe > 0 ? "pos" : "zero"}>
-              {formatMoney(totalOwedToMe)}
-            </strong>
-          </div>
-          <div>
-            <span>You owe</span>
-            <strong className={totalIOwe > 0 ? "neg" : "zero"}>
-              {formatMoney(totalIOwe)}
-            </strong>
-          </div>
-        </div>
+        {summaries.map(({ currency, people }) => {
+          const owed = people.reduce((sum, { value }) => sum + Math.max(value, 0), 0);
+          const owing = people.reduce((sum, { value }) => sum + Math.max(-value, 0), 0);
+          const overall = owed - owing;
+          return (
+            <div className="overview-totals" key={currency}>
+              <div className="overview-total-primary">
+                <span>{summaries.length > 1 ? `${currency} balance` : "Overall balance"}</span>
+                <strong className={overall > 0 ? "pos" : overall < 0 ? "neg" : "zero"}>
+                  {overall > 0 && "+"}{formatMoney(overall, currency)}
+                </strong>
+              </div>
+              <div>
+                <span>You are owed</span>
+                <strong className={owed > 0 ? "pos" : "zero"}>{formatMoney(owed, currency)}</strong>
+              </div>
+              <div>
+                <span>You owe</span>
+                <strong className={owing > 0 ? "neg" : "zero"}>{formatMoney(owing, currency)}</strong>
+              </div>
+            </div>
+          );
+        })}
       </section>
 
       <div className="overview-columns">
@@ -135,10 +130,10 @@ export function Dashboard() {
           </div>
           <div className="overview-list">
             {recentExpenses.map((expense) => {
-              const payer = expense.splits.find((split) => split.paid > 0);
-              const payerPerson = payer
-                ? peopleById.get(payer.personId)
-                : undefined;
+              const payers = expense.splits.filter((split) => split.paid > 0);
+              const payerLabel = payers.length === 1
+                ? payers[0].personId === currentPersonId ? "You" : peopleById.get(payers[0].personId)?.name ?? "A member"
+                : `${payers.length} people`;
               return (
                 <div className="feed-line" key={expense.id}>
                   <span
@@ -149,11 +144,11 @@ export function Dashboard() {
                   <div>
                     <strong>{expense.description}</strong>
                     <span>
-                      {payerPerson?.id === currentPersonId ? "You" : payerPerson?.name} paid,{" "}
+                      {payerLabel} paid,{" "}
                       {relativeTime(expense.createdAt)}
                     </span>
                   </div>
-                  <strong>{formatMoney(expense.amount)}</strong>
+                  <strong>{formatMoney(expense.amount, expenseCurrency(state, expense))}</strong>
                 </div>
               );
             })}
@@ -174,23 +169,24 @@ export function Dashboard() {
             {openBalances.length === 0 && (
               <div className="empty-inline">Everyone is settled.</div>
             )}
-            {openBalances.map(([id, value]) => {
+            {openBalances.map(({ id, value, currency }) => {
               const person = peopleById.get(id);
               const owedToMe = value > 0;
               return (
-                <div key={id} className="person-row">
+                <div key={`${id}-${currency}`} className="person-row">
                   <Avatar person={person} size={32} />
                   <Link to={`/friends/${id}`} className="name">
                     {person?.name}
                     <small>{owedToMe ? "Owes you" : "You owe"}</small>
                   </Link>
                   <span className={`detail ${owedToMe ? "pos" : "neg"}`}>
-                    {formatMoney(Math.abs(value))}
+                    {formatMoney(Math.abs(value), currency)}
                   </span>
                   <button className="btn btn-secondary settle-inline" type="button" onClick={() => setSettling({
                     fromId: owedToMe ? id : currentPersonId,
                     toId: owedToMe ? currentPersonId : id,
                     amount: Math.abs(value),
+                    currency,
                   })}>Settle</button>
                 </div>
               );
@@ -229,9 +225,7 @@ export function Dashboard() {
                 >
                   {myBalance === 0
                     ? "Settled"
-                    : `${myBalance > 0 ? "+" : "-"}${formatMoney(
-                        Math.abs(myBalance),
-                      )}`}
+                    : `${myBalance > 0 ? "+" : ""}${formatMoney(myBalance, groupCurrency(state.defaultCurrency, group))}`}
                 </span>
               </Link>
             ))}
@@ -275,8 +269,4 @@ export function Dashboard() {
       {settling && <SettleUpModal prefill={settling.toId ? settling : undefined} onClose={closeSettlement} />}
     </main>
   );
-}
-
-function myGroupCurrencies(state: import("../types").AppState, personId: string): string[] {
-  return state.groups.filter((group) => group.memberIds.includes(personId)).map((group) => group.homeCurrency ?? state.defaultCurrency ?? "CAD");
 }

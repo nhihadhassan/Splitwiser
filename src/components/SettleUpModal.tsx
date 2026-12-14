@@ -1,21 +1,32 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { uid, useStore } from "../store";
 import { buildLedger, rawDebts, simplifyDebts } from "../utils/balances";
+import { groupCurrency } from "../utils/currency";
 import { centsToInput, formatMoney, parseMoney } from "../utils/money";
-import { today } from "../utils/dates";
+import { isValidCalendarDate, today } from "../utils/dates";
+import type { CurrencyCode } from "../types";
 import { Modal } from "./Modal";
+
+export interface SettlementPrefill {
+  fromId: string;
+  toId: string;
+  amount: number;
+  currency?: CurrencyCode;
+}
 
 interface Props {
   onClose: () => void;
   groupId?: string | null;
   /** prefill: who pays whom and how much (cents) */
-  prefill?: { fromId: string; toId: string; amount: number };
+  prefill?: SettlementPrefill;
 }
 
 export function SettleUpModal({ onClose, groupId, prefill }: Props) {
   const { state, dispatch, currentPersonId } = useStore();
   const fieldId = useId();
+  const dateInput = useRef<HTMLInputElement>(null);
   const group = state.groups.find((g) => g.id === groupId) ?? null;
+  const currency = group ? groupCurrency(state.defaultCurrency, group) : prefill?.currency ?? groupCurrency(state.defaultCurrency);
   const people = (group ? group.memberIds : state.people.map((p) => p.id)).map(
     (id) => state.people.find((p) => p.id === id)!,
   );
@@ -34,10 +45,11 @@ export function SettleUpModal({ onClose, groupId, prefill }: Props) {
       "",
   );
   const [amountText, setAmountText] = useState(
-    defaultPayment ? centsToInput(defaultPayment.amount) : "",
+    defaultPayment?.amount ? centsToInput(defaultPayment.amount) : "",
   );
   const [date, setDate] = useState(today());
   const [error, setError] = useState("");
+  const [dateInvalid, setDateInvalid] = useState(false);
 
   function useRemainingBalance(debt: (typeof remainingDebts)[number]) {
     setFromId(debt.fromId);
@@ -50,6 +62,11 @@ export function SettleUpModal({ onClose, groupId, prefill }: Props) {
     const amount = parseMoney(amountText);
     if (fromId === toId) return setError("Payer and recipient must be different people.");
     if (Number.isNaN(amount) || amount <= 0) return setError("Enter a valid amount.");
+    if (!isValidCalendarDate(date)) {
+      setDateInvalid(true);
+      dateInput.current?.focus();
+      return;
+    }
     try {
       dispatch({
         type: "addSettlement",
@@ -58,6 +75,7 @@ export function SettleUpModal({ onClose, groupId, prefill }: Props) {
           fromId,
           toId,
           amount,
+          currency,
           date,
           groupId: groupId ?? null,
           createdAt: Date.now(),
@@ -80,7 +98,7 @@ export function SettleUpModal({ onClose, groupId, prefill }: Props) {
           <button className="btn btn-secondary" type="button" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn btn-primary" type="button" onClick={save}>
+          <button className="btn btn-primary" type="button" onClick={save} disabled={group?.status === "closed"}>
             {group && remainingDebts.length === 0 ? "Record manual payment" : "Record payment"}
           </button>
         </>
@@ -118,7 +136,7 @@ export function SettleUpModal({ onClose, groupId, prefill }: Props) {
                   {from?.id === currentPersonId ? "You" : from?.name} →{" "}
                   {to?.id === currentPersonId ? "you" : to?.name}
                 </span>
-                <strong>Settle remaining {formatMoney(debt.amount)}</strong>
+                <strong>Settle remaining {formatMoney(debt.amount, currency)}</strong>
               </button>
             );
           })}
@@ -147,7 +165,7 @@ export function SettleUpModal({ onClose, groupId, prefill }: Props) {
       <div className="field">
         <label htmlFor={`${fieldId}-amount`}>Amount</label>
         <div className="amount-input">
-          <span className="currency">$</span>
+          <span className="currency">{currency === "CAD" ? "$" : currency}</span>
           <input
             id={`${fieldId}-amount`}
             type="text"
@@ -155,13 +173,26 @@ export function SettleUpModal({ onClose, groupId, prefill }: Props) {
             value={amountText}
             placeholder="0.00"
             onChange={(e) => setAmountText(e.target.value)}
-            autoFocus={!defaultPayment}
+            autoFocus={!defaultPayment?.amount}
           />
         </div>
       </div>
       <div className="field">
         <label htmlFor={`${fieldId}-date`}>Date</label>
-        <input id={`${fieldId}-date`} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        <input
+          ref={dateInput}
+          id={`${fieldId}-date`}
+          type="date"
+          required
+          value={date}
+          aria-invalid={dateInvalid || undefined}
+          aria-describedby={dateInvalid ? `${fieldId}-date-error` : undefined}
+          onChange={(event) => {
+            setDate(event.target.value);
+            setDateInvalid(false);
+          }}
+        />
+        {dateInvalid && <p className="form-error" id={`${fieldId}-date-error`} role="alert">Enter a valid payment date.</p>}
       </div>
     </Modal>
   );

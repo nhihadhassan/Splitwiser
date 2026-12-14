@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useStore } from "../store";
 import { formatMoney } from "../utils/money";
+import { expenseCurrency, settlementCurrency } from "../utils/currency";
 import { dayLabel, monthDay, relativeTime } from "../utils/dates";
 import { Avatar } from "../components/Avatar";
 import { CategoryIcon } from "../components/Icons";
@@ -24,25 +25,15 @@ function isoDate(timestamp: number): string {
 export function ActivityPage() {
   const { state, peopleById, currentPersonId, getToken } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [groupFilter, setGroupFilter] = useState(() => searchParams.get("group") || "all");
-  const [kindFilter, setKindFilter] = useState<"all" | "expenses" | "payments" | "changes" | "social">(
-    searchParams.get("type") === "expense" ? "expenses" : "all",
-  );
   const [socialItems, setSocialItems] = useState<SocialItem[]>([]);
   const [socialUnread, setSocialUnread] = useState(0);
   const requestedType = searchParams.get("type");
-  const requestedGroup = searchParams.get("group");
-
-  useEffect(() => {
-    const nextType = requestedType === "expense" ? "expenses"
-      : requestedType === "payments" || requestedType === "changes" || requestedType === "social" ? requestedType
-        : "all";
-    setKindFilter(nextType);
-    setGroupFilter(requestedGroup || "all");
-  }, [requestedType, requestedGroup]);
+  const kindFilter = requestedType === "expense" ? "expenses"
+    : requestedType === "payments" || requestedType === "changes" || requestedType === "social" ? requestedType
+      : "all";
+  const groupFilter = searchParams.get("group") || "all";
 
   function updateTypeFilter(value: typeof kindFilter) {
-    setKindFilter(value);
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
       if (value === "all") next.delete("type");
@@ -52,7 +43,6 @@ export function ActivityPage() {
   }
 
   function updateGroupFilter(value: string) {
-    setGroupFilter(value);
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
       if (value === "all") next.delete("group");
@@ -80,12 +70,13 @@ export function ActivityPage() {
   const items = useMemo<ActivityItem[]>(() => {
     const list: ActivityItem[] = [];
     for (const e of state.expenses) {
-      if (kindFilter === "payments" || kindFilter === "changes") continue;
+      if (kindFilter !== "all" && kindFilter !== "expenses") continue;
       if (groupFilter !== "all" && (e.groupId ?? "none") !== groupFilter) continue;
       const actor = peopleById.get(e.createdBy);
       const groupName = e.groupId ? state.groups.find((g) => g.id === e.groupId)?.name : null;
       const mySplit = e.splits.find((s) => s.personId === currentPersonId);
       const myNet = mySplit ? mySplit.paid - mySplit.owes : 0;
+      const currency = expenseCurrency(state, e);
       list.push({
         key: `e-${e.id}`,
         actorId: e.createdBy,
@@ -97,10 +88,10 @@ export function ActivityPage() {
             <strong>
               <CategoryIcon category={e.category} size={16} /> “{e.description}”
             </strong>{" "}
-            ({formatMoney(e.amount)}){groupName ? <> in <strong>{groupName}</strong></> : null}
+            ({formatMoney(e.amount, currency)}){groupName ? <> in <strong>{groupName}</strong></> : null}
             {mySplit && myNet !== 0 && (
               <span className={myNet > 0 ? "pos" : "neg"}>
-                {", "}{myNet > 0 ? "you get back" : "you owe"} {formatMoney(Math.abs(myNet))}
+                {", "}{myNet > 0 ? "you get back" : "you owe"} {formatMoney(Math.abs(myNet), currency)}
               </span>
             )}
           </>
@@ -108,7 +99,7 @@ export function ActivityPage() {
       });
     }
     for (const s of state.settlements) {
-      if (kindFilter === "expenses" || kindFilter === "changes") continue;
+      if (kindFilter !== "all" && kindFilter !== "payments") continue;
       if (groupFilter !== "all" && (s.groupId ?? "none") !== groupFilter) continue;
       const from = peopleById.get(s.fromId);
       const to = peopleById.get(s.toId);
@@ -121,7 +112,7 @@ export function ActivityPage() {
         text: (
           <>
             <strong>{from?.id === currentPersonId ? "You" : from?.name}</strong> paid{" "}
-            <strong>{to?.id === currentPersonId ? "you" : to?.name}</strong> {formatMoney(s.amount)}
+            <strong>{to?.id === currentPersonId ? "you" : to?.name}</strong> {formatMoney(s.amount, settlementCurrency(state, s))}
             {groupName ? <> in <strong>{groupName}</strong></> : null}
           </>
         ),
@@ -129,7 +120,7 @@ export function ActivityPage() {
     }
     for (const event of state.financialActivity ?? []) {
       if (event.kind === "expense-created" || event.kind === "settlement-created") continue;
-      if (kindFilter === "expenses" || kindFilter === "payments") continue;
+      if (kindFilter !== "all" && kindFilter !== "changes") continue;
       if (groupFilter !== "all" && (event.groupId ?? "none") !== groupFilter) continue;
       const actor = peopleById.get(event.actorPersonId);
       list.push({

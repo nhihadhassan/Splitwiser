@@ -3,7 +3,7 @@ import { applyFinancialMutation, isBalancedExpense } from "./domain";
 import { cancelQueuedExpenseCreate, replayOfflineOutbox } from "./offline";
 import { seedState } from "./seed";
 import type { Expense, MutationCommand, SplitMethod } from "./types";
-import { buildLedger, simplifyDebts } from "./utils/balances";
+import { buildLedger, buildLedgersByCurrency, pairBalance, simplifyDebts } from "./utils/balances";
 
 function expense(method: SplitMethod, owes: number[], payer = 0): Expense {
   return {
@@ -131,5 +131,48 @@ describe("financial mutation invariants", () => {
     const commands: MutationCommand[] = [{ id: "queued-create", baseRevision: 0, createdAt: 1, mutation: { type: "addExpense", expense: item } }];
     expect(cancelQueuedExpenseCreate(commands, "queued-create")).toEqual({ commands: [], expenseId: item.id });
     expect(cancelQueuedExpenseCreate(commands, "missing").commands).toBe(commands);
+  });
+
+  it("rebases commands after an undone expense and drops updates to that expense", () => {
+    const item = expense("equally", [3_334, 3_334, 3_333]);
+    const commands: MutationCommand[] = [
+      { id: "in-flight", baseRevision: 27, createdAt: 1, mutation: { type: "deleteExpense", expenseId: "different-expense" } },
+      { id: "queued-create", baseRevision: 28, createdAt: 2, mutation: { type: "addExpense", expense: item } },
+      { id: "queued-update", baseRevision: 29, createdAt: 3, mutation: { type: "updateExpense", expense: item } },
+      { id: "later-edit", baseRevision: 30, createdAt: 4, mutation: { type: "deleteExpense", expenseId: "another-expense" } },
+    ];
+    const { commands: remaining } = cancelQueuedExpenseCreate(commands, "queued-create");
+    expect(remaining).toEqual([commands[0], { ...commands[3], baseRevision: 28 }]);
+  });
+
+  it("nets payments in the matching currency without offsetting other currencies", () => {
+    const state = seedState();
+    const group = state.groups.find((item) => item.id === "group-coast")!;
+    group.homeCurrency = "USD";
+    const usdExpense = expense("exact", [8_001, 2_000, 0]);
+    const cadExpense = { ...expense("exact", [2_000, 8_001, 0], 1), id: "cad-expense", groupId: null };
+    const before = { ...state, expenses: [usdExpense, cadExpense], settlements: [] };
+    const after = applyFinancialMutation(before, { type: "addSettlement", settlement: {
+      id: "usd-payment", amount: 500, currency: "USD", groupId: null,
+      fromId: "person-sam", toId: "me", date: "2027-03-02", createdAt: 1, createdBy: "me",
+    } }, "me");
+    const ledgers = buildLedgersByCurrency(after);
+    expect(pairBalance(ledgers.get("CAD")!, "me", "person-sam")).toBe(2_000);
+    expect(pairBalance(ledgers.get("USD")!, "me", "person-sam")).toBe(-1_500);
+  });
+
+  it("rejects a missing or invalid payment date and payments on a closed group", () => {
+    const state = seedState();
+    const settlement = {
+      id: "new-payment", amount: 100, groupId: "group-city", fromId: "person-jules",
+      toId: "me", date: "2028-02-29", createdAt: 1, createdBy: "me",
+    };
+    for (const date of ["", "2027-02-29", "2027-04-31"]) {
+      expect(() => applyFinancialMutation(state, { type: "addSettlement", settlement: { ...settlement, date } }, "me"))
+        .toThrow(/valid payment date/i);
+    }
+    expect(() => applyFinancialMutation(state, { type: "addSettlement", settlement }, "me")).toThrow(/closed/i);
+    expect(() => applyFinancialMutation(state, { type: "addSettlement", settlement: { ...settlement, groupId: null } }, "me"))
+      .not.toThrow();
   });
 });

@@ -1,8 +1,9 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Expense, ReceiptAttachment, SplitMethod } from "../types";
 import { uid, useStore } from "../store";
 import { centsToInput, formatMoney, parseMoney, percentageInputsFromAmounts, splitByWeights, splitEqually } from "../utils/money";
 import { CATEGORIES, CATEGORY_META, normalizeExpenseCategory, type SelectableExpenseCategory } from "../utils/categories";
+import { expenseCurrency, groupCurrency } from "../utils/currency";
 import { CategoryIcon } from "./Icons";
 import { today } from "../utils/dates";
 import { Modal } from "./Modal";
@@ -30,6 +31,9 @@ export interface AddExpenseModalProps {
 export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpenseModalProps) {
   const { state, dispatch, peopleById, currentPersonId, getToken, session } = useStore();
   const fieldId = useId();
+  const expenseId = useRef(expense?.id ?? "");
+  const saveInProgress = useRef(false);
+  const uploadedReceipt = useRef<ReceiptAttachment>();
   const initialGroupId = expense?.groupId ?? groupId ?? "";
   const splitTemplate = expense ?? [...state.expenses]
     .filter((item) => item.groupId === (initialGroupId || null))
@@ -48,9 +52,16 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     initialGroupId,
   );
   const [payerId, setPayerId] = useState<string>(
-    expense ? expense.splits.find((s) => s.paid > 0)?.personId ?? currentPersonId : currentPersonId,
+    () => {
+      const payers = expense?.splits.filter((split) => split.paid > 0) ?? [];
+      return payers.length > 1 ? "" : payers[0]?.personId ?? currentPersonId;
+    },
   );
-  const [method, setMethod] = useState<SplitMethod>(expense?.splitMethod ?? splitTemplate?.splitMethod ?? "equally");
+  const [paidAmounts, setPaidAmounts] = useState(() => Object.fromEntries(
+    expense?.splits.map((split) => [split.personId, split.paid ? centsToInput(split.paid) : ""]) ?? [],
+  ));
+  const [method, setMethod] = useState<SplitMethod>(expense?.splitMethod === "adjustment" ? "exact" : expense?.splitMethod ?? splitTemplate?.splitMethod ?? "equally");
+  const [splitEdited, setSplitEdited] = useState(false);
   const [participants, setParticipants] = useState<Set<string>>(() => {
     if (expense) return new Set(expense.splits.map((s) => s.personId));
     if (initialGroupId) {
@@ -72,6 +83,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   const [shares, setShares] = useState<Record<string, string>>(() => initFromExpense("shares"));
   const [error, setError] = useState("");
   const [scanning, setScanning] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [preparedReceipt, setPreparedReceipt] = useState<{ blob: Blob; width: number; height: number; fileName: string; id: string } | null>(null);
   const [receiptResult, setReceiptResult] = useState<ParsedReceipt | null>(null);
@@ -84,7 +96,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
 
   function initFromExpense(forMethod: SplitMethod): Record<string, string> {
     const result: Record<string, string> = {};
-    if (splitTemplate && splitTemplate.splitMethod === forMethod) {
+    if (splitTemplate && (splitTemplate.splitMethod === forMethod || (splitTemplate.splitMethod === "adjustment" && forMethod === "exact"))) {
       const percentageInputs = forMethod === "percentage"
         ? percentageInputsFromAmounts(splitTemplate.splits.map((split) => split.owes), splitTemplate.amount)
         : [];
@@ -98,6 +110,9 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   }
 
   const group = state.groups.find((g) => g.id === selectedGroupId) ?? null;
+  const currency = expense && expense.groupId === (selectedGroupId || null)
+    ? expenseCurrency(state, expense)
+    : groupCurrency(state.defaultCurrency, group ?? undefined);
 
   // people eligible to participate: group members, or (me + all friends) outside a group
   const candidates = useMemo(() => {
@@ -107,11 +122,15 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
 
   const activeIds = candidates.map((p) => p.id).filter((id) => participants.has(id));
   const amount = parseMoney(amountText);
-  const amountValid = !Number.isNaN(amount) && amount > 0;
+  const amountValid = Number.isSafeInteger(amount) && amount > 0;
+  const keepOwedShares = Boolean(expense && !splitEdited && expense.amount === amount
+    && expense.splits.length === activeIds.length
+    && expense.splits.every((split) => activeIds.includes(split.personId)));
 
   // computed owes per participant for the current method
   const owes = useMemo(() => {
     if (!amountValid) return null;
+    if (keepOwedShares && expense) return new Map(expense.splits.map((split) => [split.personId, split.owes]));
     const map = new Map<string, number>();
     if (method === "equally") {
       const parts = splitEqually(amount, activeIds.length);
@@ -153,7 +172,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     const parts = splitByWeights(amount, weights);
     activeIds.forEach((id, i) => map.set(id, parts[i]));
     return map;
-  }, [method, amount, amountValid, activeIds, exact, percent, shares]);
+  }, [method, amount, amountValid, activeIds, exact, percent, shares, expense, keepOwedShares]);
 
   const exactSum = activeIds.reduce((sum, id) => {
     const cents = parseMoney(exact[id] ?? "");
@@ -182,16 +201,20 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     const nextGroup = state.groups.find((g) => g.id === nextGroupId);
     if (nextGroup) {
       setParticipants(new Set(nextGroup.memberIds));
-      if (!nextGroup.memberIds.includes(payerId)) setPayerId(currentPersonId);
+      if (payerId && !nextGroup.memberIds.includes(payerId)) {
+        setPayerId(nextGroup.memberIds.includes(currentPersonId) ? currentPersonId : nextGroup.memberIds[0] ?? "");
+      }
     }
   }
 
   function applyEqualSplit() {
+    setSplitEdited(true);
     setMethod("equally");
     setError("");
   }
 
   function applyFullSplit(personId: string) {
+    setSplitEdited(true);
     setMethod("percentage");
     setPercent(
       Object.fromEntries(
@@ -236,6 +259,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     if (!preparedReceipt) return expense?.receipt;
     if (!selectedGroupId) throw new Error("Choose a group before attaching this receipt.");
     if (!getToken) throw new Error("Sign in to attach the receipt. Local scanning is still available.");
+    if (uploadedReceipt.current?.id === preparedReceipt.id) return uploadedReceipt.current;
     const token = await getToken();
     if (!token) throw new Error("Sign in to attach the receipt.");
     const storagePath = `private/receipts/${session.accountId}/${preparedReceipt.id}`;
@@ -247,7 +271,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       clientPayload: JSON.stringify({ groupId: selectedGroupId, receiptId: preparedReceipt.id }),
       contentType: "image/webp",
     });
-    return {
+    const receipt: ReceiptAttachment = {
       id: preparedReceipt.id,
       storagePath,
       fileName: preparedReceipt.fileName,
@@ -261,50 +285,59 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       createdAt: Date.now(),
       createdBy: currentPersonId,
     };
+    uploadedReceipt.current = receipt;
+    return receipt;
   }
 
   async function save() {
+    if (saveInProgress.current || scanning) return;
     if (!description.trim()) return setError("Enter a description.");
     if (!amountValid) return setError("Enter a valid amount greater than zero.");
     if (activeIds.length < 2) return setError("Pick at least two people to split with.");
-    if (!activeIds.includes(payerId)) return setError("The payer must be one of the participants.");
+    if (payerId && !activeIds.includes(payerId)) return setError("The payer must be one of the participants.");
+    const paid = activeIds.map((id) => payerId ? (id === payerId ? amount : 0) : parseMoney(paidAmounts[id]?.trim() || "0"));
+    if (paid.some((part) => !Number.isSafeInteger(part)) || paid.reduce((total, part) => total + part, 0) !== amount) {
+      return setError("The amounts paid must add up to the expense total.");
+    }
     if (!owes) {
       if (method === "exact") return setError("The exact amounts must add up to the total.");
       if (method === "percentage") return setError("The percentages must add up to 100%.");
       return setError("Enter a valid split.");
     }
-    let receipt: ReceiptAttachment | undefined;
+    saveInProgress.current = true;
+    setSaving(true);
+    setError("");
+    expenseId.current ||= uid();
     try {
-      receipt = await uploadReceipt();
-    } catch (reason) {
-      return setError(reason instanceof Error ? reason.message : "Receipt could not be attached.");
-    }
-    const record: Expense = {
-      ...expense,
-      id: expense?.id ?? uid(),
-      description: description.trim(),
-      amount,
-      category,
-      date,
-      groupId: selectedGroupId || null,
-      splitMethod: method,
-      splits: activeIds.map((personId) => ({
-        personId,
-        owes: owes.get(personId) ?? 0,
-        paid: personId === payerId ? amount : 0,
-      })),
-      notes: notes.trim() || undefined,
-      receipt,
-      originalAmountMinor: expense?.fx?.rate === "1" && expense.originalCurrency === expense.homeCurrency
-        ? amount
-        : expense?.originalAmountMinor,
-      createdAt: expense?.createdAt ?? Date.now(),
-      createdBy: expense?.createdBy ?? currentPersonId,
-    };
-    try {
+      const receipt = await uploadReceipt();
+      const record: Expense = {
+        ...expense,
+        id: expenseId.current,
+        description: description.trim(),
+        amount,
+        category,
+        date,
+        groupId: selectedGroupId || null,
+        splitMethod: keepOwedShares && expense ? expense.splitMethod : method,
+        splits: activeIds.map((personId, index) => ({
+          personId,
+          owes: owes.get(personId) ?? 0,
+          paid: paid[index],
+        })),
+        notes: notes.trim() || undefined,
+        receipt,
+        originalAmountMinor: expense?.fx?.rate === "1" && expense.originalCurrency === expense.homeCurrency
+          ? amount
+          : expense?.originalAmountMinor,
+        createdAt: expense?.createdAt ?? Date.now(),
+        createdBy: expense?.createdBy ?? currentPersonId,
+      };
       dispatch({ type: expense ? "updateExpense" : "addExpense", expense: record });
     } catch (reason) {
-      return setError(reason instanceof Error ? reason.message : "This expense could not be saved.");
+      saveInProgress.current = false;
+      setSaving(false);
+      setError(reason instanceof Error ? reason.message : "This expense could not be saved.");
+      return;
     }
     onClose();
   }
@@ -312,20 +345,23 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   return (
     <Modal
       title={expense ? "Edit expense" : "Add an expense"}
-      onClose={onClose}
+      onClose={() => { if (!saveInProgress.current) onClose(); }}
+      closeDisabled={saving}
       footer={
         <>
-          <button className="btn btn-secondary" onClick={onClose}>
+          <button className="btn btn-secondary" type="button" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button className="btn btn-primary" onClick={() => void save()}>
-            Save
+          <button className="btn btn-primary" type="button" onClick={() => void save()} disabled={saving || scanning}>
+            {saving ? "Saving…" : "Save"}
           </button>
         </>
       }
     >
       {error && <div className="form-error" role="alert">{error}</div>}
+      {saving && <span className="sr-only" role="status">Saving expense…</span>}
 
+      <fieldset className="expense-form-fields" disabled={saving}>
       <div className="field">
         <label htmlFor={`${fieldId}-description`}>Description</label>
         <input
@@ -341,7 +377,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       <div className="field">
         <label htmlFor={`${fieldId}-amount`}>Amount</label>
         <div className="amount-input">
-          <span className="currency">$</span>
+          <span className="currency">{currency === "CAD" ? "$" : currency}</span>
           <input
             id={`${fieldId}-amount`}
             type="text"
@@ -357,7 +393,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
         <span className="field-label" id={`${fieldId}-participants`}>People</span>
         <div className="chip-row" role="group" aria-labelledby={`${fieldId}-participants`}>
           {candidates.map((p) => {
-            const isPayer = p.id === payerId;
+            const isPayer = p.id === payerId || (!payerId && parseMoney(paidAmounts[p.id] ?? "") > 0);
             const label = p.id === currentPersonId ? "You" : p.name;
             return (
               <button
@@ -375,7 +411,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
             );
           })}
         </div>
-        <small className="muted-copy">The payer must be included. Choose a different payer to exclude them.</small>
+        <small className="muted-copy">Anyone who paid must be included in the split.</small>
       </div>
 
       <div className="field-pair">
@@ -389,10 +425,30 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
         <div className="field">
           <label htmlFor={`${fieldId}-payer`}>Paid by</label>
           <select id={`${fieldId}-payer`} value={payerId} onChange={(e) => setPayerId(e.target.value)}>
+            {!payerId && <option value="">Multiple payers</option>}
             {candidates.filter((person) => participants.has(person.id)).map((person) => <option key={person.id} value={person.id}>{person.id === currentPersonId ? "You" : person.name}</option>)}
           </select>
         </div>
       </div>
+      {!payerId && (
+        <div className="field">
+          <span className="field-label" id={`${fieldId}-paid-amounts`}>Amounts paid</span>
+          <div className="split-grid" role="group" aria-labelledby={`${fieldId}-paid-amounts`}>
+            {activeIds.map((id) => (
+              <label className="split-line" key={id}>
+                <span className="name">{id === currentPersonId ? "You" : peopleById.get(id)?.name}</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={paidAmounts[id] ?? ""}
+                  placeholder="0.00"
+                  onChange={(event) => setPaidAmounts((previous) => ({ ...previous, [id]: event.target.value }))}
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
 
       <details className="expense-advanced">
         <summary>Split details, date, category, notes, and receipt</summary>
@@ -464,7 +520,12 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
               type="button"
               className={method === m.id ? "on" : ""}
               aria-pressed={method === m.id}
-              onClick={() => setMethod(m.id)}
+              onClick={() => {
+                if (m.id !== method) {
+                  setSplitEdited(true);
+                  setMethod(m.id);
+                }
+              }}
             >
               {m.label}
             </button>
@@ -482,7 +543,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
               </span>
               {method === "equally" && (
                 <span className="calc">
-                  {amountValid && owes ? formatMoney(owes.get(id) ?? 0) : "—"}
+                  {amountValid && owes ? formatMoney(owes.get(id) ?? 0, currency) : "—"}
                 </span>
               )}
               {method === "exact" && (
@@ -492,7 +553,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
                   inputMode="decimal"
                   placeholder="0.00"
                   value={exact[id] ?? ""}
-                  onChange={(e) => setExact({ ...exact, [id]: e.target.value })}
+                  onChange={(e) => { setSplitEdited(true); setExact({ ...exact, [id]: e.target.value }); }}
                 />
               )}
               {method === "percentage" && (
@@ -504,9 +565,9 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
                     max="100"
                     placeholder="0"
                     value={percent[id] ?? ""}
-                    onChange={(e) => setPercent({ ...percent, [id]: e.target.value })}
+                    onChange={(e) => { setSplitEdited(true); setPercent({ ...percent, [id]: e.target.value }); }}
                   />
-                  <span className="calc">{owes ? formatMoney(owes.get(id) ?? 0) : "%"}</span>
+                  <span className="calc">{owes ? formatMoney(owes.get(id) ?? 0, currency) : "%"}</span>
                 </>
               )}
               {method === "shares" && (
@@ -517,9 +578,9 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
                     min="0"
                     placeholder="1"
                     value={shares[id] ?? "1"}
-                    onChange={(e) => setShares({ ...shares, [id]: e.target.value })}
+                    onChange={(e) => { setSplitEdited(true); setShares({ ...shares, [id]: e.target.value }); }}
                   />
-                  <span className="calc">{owes ? formatMoney(owes.get(id) ?? 0) : "—"}</span>
+                  <span className="calc">{owes ? formatMoney(owes.get(id) ?? 0, currency) : "—"}</span>
                 </>
               )}
             </div>
@@ -527,8 +588,8 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
         })}
         {method === "exact" && amountValid && (
           <div className={`split-hint ${exactSum !== amount ? "bad" : ""}`}>
-            {formatMoney(exactSum)} of {formatMoney(amount)} entered
-            {exactSum !== amount && ` — ${formatMoney(Math.abs(amount - exactSum))} ${exactSum > amount ? "over" : "left"}`}
+            {formatMoney(exactSum, currency)} of {formatMoney(amount, currency)} entered
+            {exactSum !== amount && ` · ${formatMoney(Math.abs(amount - exactSum), currency)} ${exactSum > amount ? "over" : "left"}`}
           </div>
         )}
         {method === "percentage" && (
@@ -566,6 +627,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
         )}
       </div>
       </details>
+      </fieldset>
     </Modal>
   );
 }

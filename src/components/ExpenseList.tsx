@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Expense, Settlement } from "../types";
 import { useStore } from "../store";
 import { formatMoney, splitEqually } from "../utils/money";
+import { expenseCurrency, settlementCurrency } from "../utils/currency";
 import { monthDay, monthLabel } from "../utils/dates";
 import { CATEGORY_META } from "../utils/categories";
 import { Avatar } from "./Avatar";
@@ -125,7 +126,7 @@ export function ExpenseList({
                 <div className="cash payment-icon"><PaymentIcon size={20} /></div>
                 <div style={{ flex: 1 }}>
                   <strong>{from?.id === currentPersonId ? "You" : from?.name}</strong> paid{" "}
-                  <strong>{to?.id === currentPersonId ? "you" : to?.name}</strong> {formatMoney(s.amount)}
+                  <strong>{to?.id === currentPersonId ? "you" : to?.name}</strong> {formatMoney(s.amount, settlementCurrency(state, s))}
                 </div>
                 {!settlementReadOnly && <button
                   className="btn-link-danger"
@@ -143,8 +144,9 @@ export function ExpenseList({
 
         const e = item.expense;
         const { month: m, day } = monthDay(e.date);
-        const payer = e.splits.find((s) => s.paid > 0);
-        const payerPerson = payer ? peopleById.get(payer.personId) : undefined;
+        const currency = expenseCurrency(state, e);
+        const payers = e.splits.filter((s) => s.paid > 0);
+        const payerName = (personId: string) => personId === currentPersonId ? "You" : peopleById.get(personId)?.name ?? "A member";
         const mySplit = e.splits.find((s) => s.personId === currentPersonId);
         const myNet = mySplit ? mySplit.paid - mySplit.owes : 0;
         const involved = !!mySplit;
@@ -202,9 +204,9 @@ export function ExpenseList({
               )}
               <div className="fig">
                 <div className="fig-label">
-                  {payer?.personId === currentPersonId ? "you paid" : `${payerPerson?.name ?? "?"} paid`}
+                  {payers.length === 1 ? `${payerName(payers[0].personId)} paid` : "Total paid"}
                 </div>
-                <div className="fig-value">{formatMoney(e.amount)}</div>
+                <div className="fig-value">{formatMoney(e.amount, currency)}</div>
               </div>
               <div className="fig">
                 {!involved ? (
@@ -215,7 +217,7 @@ export function ExpenseList({
                   <>
                     <div className="fig-label">{myNet > 0 ? "you lent" : "you borrowed"}</div>
                     <div className={`fig-value ${myNet > 0 ? "pos" : "neg"}`}>
-                      {formatMoney(Math.abs(myNet))}
+                      {formatMoney(Math.abs(myNet), currency)}
                     </div>
                   </>
                 )}
@@ -224,8 +226,11 @@ export function ExpenseList({
             {isOpen && (
               <div className="expense-detail" id={`expense-detail-${e.id}`}>
                 <div>
-                  <strong>{payerPerson?.id === currentPersonId ? "You" : payerPerson?.name}</strong> paid{" "}
-                  {formatMoney(e.amount)}
+                  {payers.map(({ personId, paid }, index) => (
+                    <span key={personId}>
+                      {index > 0 && " · "}<strong>{payerName(personId)}</strong> paid {formatMoney(paid, currency)}
+                    </span>
+                  ))}
                   {e.notes && <span className="detail-note">, “{e.notes}”</span>}
                 </div>
                 {e.receipt && (
@@ -241,7 +246,7 @@ export function ExpenseList({
                       <li key={s.personId}>
                         <Avatar person={person} size={20} />
                         {person?.id === currentPersonId ? "You owe" : `${person?.name} owes`}{" "}
-                        {formatMoney(s.owes)}
+                        {formatMoney(s.owes, currency)}
                       </li>
                     );
                   })}
@@ -323,7 +328,7 @@ export function ExpenseList({
       {deletingSettlement && (
         <ConfirmDialog
           title="Delete payment?"
-          description={`Delete the ${formatMoney(deletingSettlement.amount)} payment? This cannot be undone.`}
+          description={`Delete the ${formatMoney(deletingSettlement.amount, settlementCurrency(state, deletingSettlement))} payment? This cannot be undone.`}
           confirmLabel="Delete payment"
           tone="danger"
           onCancel={() => setDeletingSettlement(null)}

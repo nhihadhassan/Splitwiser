@@ -12,6 +12,7 @@ import {
 } from "./reconciliation.js";
 import { identityFx, normalizedCurrency } from "./utils/currency.js";
 import { buildLedger, rawDebts, simplifyDebts } from "./utils/balances.js";
+import { isValidCalendarDate } from "./utils/dates.js";
 
 const ACTIVITY_LIMIT = 1_000;
 
@@ -48,6 +49,7 @@ function validateSettlementReferences(state: AppState, fromId: string, toId: str
   if (groupId) {
     const group = state.groups.find((item) => item.id === groupId);
     if (!group || !group.memberIds.includes(fromId) || !group.memberIds.includes(toId)) throw new Error("Settlement participants do not belong to the group.");
+    if (group.status === "closed") throw new Error("This group is closed and read-only.");
   }
 }
 
@@ -128,8 +130,8 @@ export function applyFinancialMutation(
       );
       if (removedMemberHasHistory) throw new Error("Members with expense or payment history cannot be removed from the group.");
       const hasFinancialHistory = state.expenses.some((expense) => expense.groupId === previous.id) || state.settlements.some((settlement) => settlement.groupId === previous.id);
-      if (hasFinancialHistory && normalizedCurrency(mutation.group.homeCurrency) !== normalizedCurrency(previous.homeCurrency ?? state.defaultCurrency)) throw new Error("A group's home currency locks after its first expense or settlement.");
       const group = { ...mutation.group, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? previous.homeCurrency ?? state.defaultCurrency), createdAt: previous.createdAt, createdBy: previous.createdBy };
+      if (hasFinancialHistory && group.homeCurrency !== normalizedCurrency(previous.homeCurrency ?? state.defaultCurrency)) throw new Error("A group's home currency locks after its first expense or settlement.");
       next = { ...state, groups: state.groups.map((item) => item.id === group.id ? group : item) };
       break;
     }
@@ -197,11 +199,15 @@ export function applyFinancialMutation(
       };
       break;
     case "addSettlement": {
-      if (!Number.isInteger(mutation.settlement.amount) || mutation.settlement.amount <= 0) throw new Error("Settlement amount must be a positive number of cents.");
-      validateSettlementReferences(state, mutation.settlement.fromId, mutation.settlement.toId, mutation.settlement.groupId);
       if (state.settlements.some((settlement) => settlement.id === mutation.settlement.id)) return state;
-      const settlementCurrency = mutation.settlement.groupId ? state.groups.find((group) => group.id === mutation.settlement.groupId)?.homeCurrency : state.defaultCurrency;
-      next = { ...state, settlements: [...state.settlements, { ...mutation.settlement, currency: normalizedCurrency(mutation.settlement.currency ?? settlementCurrency), createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }] };
+      if (!Number.isInteger(mutation.settlement.amount) || mutation.settlement.amount <= 0) throw new Error("Settlement amount must be a positive number of cents.");
+      if (!isValidCalendarDate(mutation.settlement.date)) throw new Error("Enter a valid payment date.");
+      validateSettlementReferences(state, mutation.settlement.fromId, mutation.settlement.toId, mutation.settlement.groupId);
+      const group = state.groups.find((item) => item.id === mutation.settlement.groupId);
+      const homeCurrency = normalizedCurrency(group?.homeCurrency ?? state.defaultCurrency);
+      const currency = normalizedCurrency(mutation.settlement.currency ?? homeCurrency);
+      if (group && currency !== homeCurrency) throw new Error("Payment currency must match the group's home currency.");
+      next = { ...state, settlements: [...state.settlements, { ...mutation.settlement, currency, createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }] };
       break;
     }
     case "deleteSettlement":

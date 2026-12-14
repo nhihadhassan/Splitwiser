@@ -116,7 +116,7 @@ function AuthenticatedProduct() {
     if (isLoaded && !isSignedIn && previousAccount.current) {
       const accountId = previousAccount.current;
       previousAccount.current = null;
-      void clearOfflineAccount(accountId);
+      void clearOfflineAccount(accountId).catch(() => undefined);
     }
   }, [isLoaded, isSignedIn, userId]);
 
@@ -130,7 +130,7 @@ function AuthenticatedProduct() {
   }
   if (!isSignedIn || !userId) return <SignedOutRoutes />;
   return (
-    <StoreProvider accountId={userId} getToken={getToken}>
+    <StoreProvider key={userId} accountId={userId} getToken={getToken}>
       <ProductRoutes />
     </StoreProvider>
   );

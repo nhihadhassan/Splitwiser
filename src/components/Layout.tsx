@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { UserButton } from "@clerk/react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useStore } from "../store";
-import { balancesWith, buildLedger } from "../utils/balances";
+import { balancesWith, buildLedgersByCurrency } from "../utils/balances";
 import { formatMoney } from "../utils/money";
 import { Avatar } from "./Avatar";
 import { DeferredAddExpenseModal, preloadAddExpenseModal } from "./DeferredAddExpenseModal";
@@ -32,10 +32,10 @@ export function Layout() {
   }, [getToken, state.groups]);
   const totalUnread = Object.values(unread).reduce((sum, count) => sum + count, 0);
 
-  const friendBalances = useMemo(() => {
-    const ledger = buildLedger(state);
-    return balancesWith(ledger, currentPersonId);
-  }, [currentPersonId, state]);
+  const friendBalances = useMemo(() => Array.from(buildLedgersByCurrency(state), ([currency, ledger]) => ({
+    currency,
+    balances: balancesWith(ledger, currentPersonId),
+  })), [currentPersonId, state]);
 
   const me = peopleById.get(currentPersonId);
   const showGlobalAddExpense = ["/", "/activity", "/groups", "/reconciliation"].includes(pathname);
@@ -116,13 +116,20 @@ export function Layout() {
           {state.people
             .filter((p) => p.id !== currentPersonId)
             .map((p) => {
-              const bal = friendBalances.get(p.id) ?? 0;
+              const balances = friendBalances.flatMap(({ currency, balances }) => {
+                const balance = balances.get(p.id) ?? 0;
+                return balance === 0 ? [] : [{ currency, balance }];
+              });
               return (
                 <NavLink key={p.id} to={`/friends/${p.id}`} className="nav-sub">
                   <Avatar person={p} size={18} /> {p.name}
-                  {bal !== 0 && (
-                    <span className={`amount ${bal > 0 ? "pos" : "neg"}`}>
-                      {formatMoney(Math.abs(bal))}
+                  {balances.length > 0 && (
+                    <span className="amount nav-amounts">
+                      {balances.map(({ currency, balance }) => (
+                        <span key={currency} className={balance > 0 ? "pos" : "neg"}>
+                          {formatMoney(Math.abs(balance), currency)}
+                        </span>
+                      ))}
                     </span>
                   )}
                 </NavLink>

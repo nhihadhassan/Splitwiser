@@ -9,6 +9,7 @@ import {
   type SimplifiedDebt,
 } from "../utils/balances";
 import { formatMoney } from "../utils/money";
+import { groupCurrency } from "../utils/currency";
 import { Avatar } from "../components/Avatar";
 import { ExpenseList } from "../components/ExpenseList";
 import { DeferredAddExpenseModal, preloadAddExpenseModal } from "../components/DeferredAddExpenseModal";
@@ -51,6 +52,7 @@ export function GroupPage() {
 
   if (!group) return <NotFoundPage />;
 
+  const currency = groupCurrency(state.defaultCurrency, group);
   const expenses = state.expenses.filter((e) => e.groupId === group.id);
   const settlements = state.settlements.filter((s) => s.groupId === group.id);
   const net = netBalances(ledger);
@@ -169,8 +171,8 @@ export function GroupPage() {
         >
           {activeTab === "overview" && <>
             <div className="overview-totals">
-              <div><span>Total spend</span><strong>{formatMoney(expenses.reduce((sum, expense) => sum + expense.amount, 0))}</strong></div>
-              <div><span>Your spend</span><strong>{formatMoney(totalSpent.get(currentPersonId) ?? 0)}</strong></div>
+              <div><span>Total spend</span><strong>{formatMoney(expenses.reduce((sum, expense) => sum + expense.amount, 0), currency)}</strong></div>
+              <div><span>Your spend</span><strong>{formatMoney(totalSpent.get(currentPersonId) ?? 0, currency)}</strong></div>
               <div><span>Settlement progress</span><strong>{debts.length === 0 ? "Settled" : `${debts.length} remaining`}</strong></div>
             </div>
             {(group.startDate || group.endDate) && <p className="group-dates">{group.startDate ?? "Start date open"} to {group.endDate ?? "End date open"}</p>}
@@ -212,7 +214,7 @@ export function GroupPage() {
                 <Avatar person={person} size={22} />
                 <span className="who">{person?.id === currentPersonId ? "You" : person?.name}</span>
                 <span className={bal > 0 ? "pos" : bal < 0 ? "neg" : "zero"}>
-                  {bal === 0 ? "settled" : (bal > 0 ? "+" : "-") + formatMoney(Math.abs(bal))}
+                  {bal === 0 ? "settled" : (bal > 0 ? "+" : "") + formatMoney(bal, currency)}
                 </span>
               </div>
             );
@@ -228,7 +230,7 @@ export function GroupPage() {
               <div key={id} className="debt-line">
                 <Avatar person={person} size={22} />
                 <span className="who">{person?.id === currentPersonId ? "You" : person?.name}</span>
-                <span>{formatMoney(spent)}</span>
+                <span>{formatMoney(spent, currency)}</span>
               </div>
             );
           })}
@@ -246,8 +248,8 @@ export function GroupPage() {
                   <strong>{from?.id === currentPersonId ? "You" : from?.name}</strong> →{" "}
                   <strong>{to?.id === currentPersonId ? "you" : to?.name}</strong>
                 </span>
-                <span className="neg">{formatMoney(d.amount)}</span>
-                <button
+                <span className="neg">{formatMoney(d.amount, currency)}</span>
+                {group.status !== "closed" && <button
                   className="btn-link-success"
                   type="button"
                   aria-label={`Record payment from ${from?.id === currentPersonId ? "you" : from?.name ?? "member"} to ${to?.id === currentPersonId ? "you" : to?.name ?? "member"}`}
@@ -255,7 +257,7 @@ export function GroupPage() {
                   onClick={() => setSettling({ fromId: d.fromId, toId: d.toId, amount: d.amount })}
                 >
                   ✓
-                </button>
+                </button>}
               </div>
             );
           })}

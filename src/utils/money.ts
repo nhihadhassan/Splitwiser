@@ -1,11 +1,12 @@
 /** All amounts are stored as integer cents. */
 
-export function formatMoney(cents: number): string {
+export function formatMoney(cents: number, currency = "CAD"): string {
   const sign = cents < 0 ? "-" : "";
   const abs = Math.abs(cents);
   const dollars = Math.floor(abs / 100);
   const rem = abs % 100;
-  return `${sign}$${dollars.toLocaleString("en-US")}.${rem.toString().padStart(2, "0")}`;
+  const unit = currency === "CAD" ? "$" : `${currency} `;
+  return `${sign}${unit}${dollars.toLocaleString("en-US")}.${rem.toString().padStart(2, "0")}`;
 }
 
 /** Parse a user-typed dollar string ("12.50") into cents; returns NaN when invalid. */

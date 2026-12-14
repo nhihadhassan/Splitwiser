@@ -18,6 +18,7 @@ export function Modal({
   description,
   initialFocusRef,
   closeOnBackdrop = true,
+  closeDisabled = false,
   variant = "default",
   tone = "default",
 }: {
@@ -28,6 +29,7 @@ export function Modal({
   description?: ReactNode;
   initialFocusRef?: RefObject<HTMLElement | null>;
   closeOnBackdrop?: boolean;
+  closeDisabled?: boolean;
   variant?: "default" | "sheet" | "wide";
   tone?: "default" | "danger";
 }) {
@@ -74,7 +76,10 @@ export function Modal({
 
       if (e.key !== "Tab" || !dialog) return;
       const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-        .filter((element) => !element.hidden && element.getAttribute("aria-hidden") !== "true" && element.getClientRects().length > 0);
+        .filter((element) =>
+          element.tabIndex >= 0 && !element.matches(":disabled") && !element.hidden
+          && element.getAttribute("aria-hidden") !== "true" && element.getClientRects().length > 0,
+        );
       if (focusable.length === 0) {
         e.preventDefault();
         dialog.focus();
@@ -108,7 +113,7 @@ export function Modal({
     <div
       className={`modal-backdrop modal-backdrop-${variant}`}
       onMouseDown={(e) => {
-        if (closeOnBackdrop && e.target === e.currentTarget) onCloseRef.current();
+        if (!closeDisabled && closeOnBackdrop && e.target === e.currentTarget) onCloseRef.current();
       }}
     >
       <div
@@ -122,7 +127,7 @@ export function Modal({
       >
         <div className="modal-header">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="close" onClick={() => onCloseRef.current()} aria-label={`Close ${title}`}>
+          <button type="button" className="close" onClick={() => onCloseRef.current()} disabled={closeDisabled} aria-label={`Close ${title}`}>
             ×
           </button>
         </div>

@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { ActivityPage } from "./pages/ActivityPage";
+import { StoreProvider } from "./store";
 import { legacyHashDestination, resolveRouteTitle } from "./routing";
 
 describe("application routing", () => {
@@ -65,5 +67,16 @@ describe("application routing", () => {
       </MemoryRouter>,
     );
     expect(markup).toContain("/join?__clerk_ticket=safe-ticket");
+  });
+
+  it("uses the discussion filter on the first render and excludes ledger entries", () => {
+    const markup = renderToStaticMarkup(
+      <MemoryRouter initialEntries={["/activity?type=social"]}>
+        <StoreProvider accountId="local-owner" localOnly><ActivityPage /></StoreProvider>
+      </MemoryRouter>,
+    );
+    expect(markup).toContain("No activity matches these filters.");
+    expect(markup).not.toContain("Harbour lodge");
+    expect(markup).not.toContain("$50.00");
   });
 });

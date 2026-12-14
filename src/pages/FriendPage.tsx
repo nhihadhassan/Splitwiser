@@ -1,30 +1,39 @@
 import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useStore } from "../store";
-import { buildLedger, pairBalance } from "../utils/balances";
+import { buildLedgersByCurrency, pairBalance } from "../utils/balances";
 import { formatMoney } from "../utils/money";
 import { Avatar } from "../components/Avatar";
 import { ExpenseList } from "../components/ExpenseList";
 import { DeferredAddExpenseModal, preloadAddExpenseModal } from "../components/DeferredAddExpenseModal";
-import { SettleUpModal } from "../components/SettleUpModal";
+import { SettleUpModal, type SettlementPrefill } from "../components/SettleUpModal";
 import { NotFoundPage } from "./NotFoundPage";
+import type { CurrencyCode } from "../types";
 
 export function FriendPage() {
   const { friendId } = useParams();
   const { state, peopleById, currentPersonId } = useStore();
   const [addingExpense, setAddingExpense] = useState(false);
-  const [settling, setSettling] = useState(false);
+  const [settling, setSettling] = useState<SettlementPrefill | null>(null);
 
   const friend = friendId ? peopleById.get(friendId) : undefined;
 
-  const balance = useMemo(() => {
-    if (!friend) return 0;
-    const ledger = buildLedger(state);
-    // positive = friend owes me
-    return -pairBalance(ledger, currentPersonId, friend.id);
-  }, [currentPersonId, state, friend]);
+  const balances = useMemo(() => Array.from(buildLedgersByCurrency(state), ([currency, ledger]) => ({
+    currency,
+    balance: friendId ? -pairBalance(ledger, currentPersonId, friendId) : 0,
+  })).filter(({ balance }) => balance !== 0), [currentPersonId, state, friendId]);
 
   if (!friend || friend.id === currentPersonId) return <NotFoundPage />;
+  const personId = friend.id;
+
+  function openSettlement(balance = 0, currency?: CurrencyCode) {
+    setSettling({
+      fromId: balance > 0 ? personId : currentPersonId,
+      toId: balance > 0 ? currentPersonId : personId,
+      amount: Math.abs(balance),
+      currency,
+    });
+  }
 
   const expenses = state.expenses.filter(
     (e) =>
@@ -57,21 +66,27 @@ export function FriendPage() {
           >
             Add expense
           </button>
-          <button className="btn btn-primary" onClick={() => setSettling(true)}>
+          {balances.length <= 1 && <button className="btn btn-primary" type="button" onClick={() => openSettlement(balances[0]?.balance, balances[0]?.currency)}>
             Settle
-          </button>
+          </button>}
         </div>
 
         <div className="balance-strip" style={{ gridTemplateColumns: "1fr" }}>
           <div className="cell">
             <div className="label">Balance</div>
-            <div className={`value ${balance > 0 ? "pos" : balance < 0 ? "neg" : "zero"}`}>
-              {balance === 0
-                ? "You are all settled up"
-                : balance > 0
-                  ? `${friend.name} owes you ${formatMoney(balance)}`
-                  : `You owe ${friend.name} ${formatMoney(-balance)}`}
-            </div>
+            {balances.length === 0 && <div className="value zero">You are all settled up</div>}
+            {balances.map(({ currency, balance }) => (
+              <div className="friend-currency-balance" key={currency}>
+                <div className={`value ${balance > 0 ? "pos" : "neg"}`}>
+                  {balance > 0
+                    ? `${friend.name} owes you ${formatMoney(balance, currency)}`
+                    : `You owe ${friend.name} ${formatMoney(-balance, currency)}`}
+                </div>
+                {balances.length > 1 && (
+                  <button className="btn btn-secondary" type="button" onClick={() => openSettlement(balance, currency)}>Settle {currency}</button>
+                )}
+              </div>
+            ))}
           </div>
         </div>
 
@@ -104,12 +119,8 @@ export function FriendPage() {
       )}
       {settling && (
         <SettleUpModal
-          prefill={
-            balance < 0
-              ? { fromId: currentPersonId, toId: friend.id, amount: -balance }
-              : { fromId: friend.id, toId: currentPersonId, amount: balance }
-          }
-          onClose={() => setSettling(false)}
+          prefill={settling}
+          onClose={() => setSettling(null)}
         />
       )}
     </>
