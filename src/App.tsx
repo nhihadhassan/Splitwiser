@@ -1,7 +1,7 @@
 import { ClerkProvider, SignIn, useAuth } from "@clerk/react";
-import { lazy, Suspense, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { clearOfflineAccount } from "./offline";
+import { clearOfflineAccount, lockOfflineAccount } from "./offline";
 import { StoreProvider, useStore } from "./store";
 import { Layout } from "./components/Layout";
 import { Dashboard } from "./pages/Dashboard";
@@ -106,9 +106,10 @@ function SignedOutRoutes() {
   );
 }
 
-function AuthenticatedProduct() {
-  const { isLoaded, isSignedIn, userId, getToken } = useAuth();
+export function AuthenticatedProduct() {
+  const { isLoaded, isSignedIn, userId, sessionId, getToken, signOut } = useAuth();
   const previousAccount = useRef<string | null>(null);
+  const signingOut = useRef<string | null>(null);
   const loadingContext = useMemo<RouteTitleContext>(() => ({ authState: "loading" }), []);
 
   useEffect(() => {
@@ -116,9 +117,23 @@ function AuthenticatedProduct() {
     if (isLoaded && !isSignedIn && previousAccount.current) {
       const accountId = previousAccount.current;
       previousAccount.current = null;
-      void clearOfflineAccount(accountId).catch(() => undefined);
+      // A session can also end by expiring. Only a sign-out chosen here may
+      // delete unsent changes; otherwise they wait for this account to return.
+      const forget = signingOut.current === accountId ? clearOfflineAccount : lockOfflineAccount;
+      void forget(accountId).catch(() => undefined);
     }
   }, [isLoaded, isSignedIn, userId]);
+
+  const signOutAndForget = useCallback(async () => {
+    if (!userId) return;
+    signingOut.current = userId;
+    try {
+      await signOut(sessionId ? { sessionId } : undefined);
+      await clearOfflineAccount(userId).catch(() => undefined);
+    } finally {
+      signingOut.current = null;
+    }
+  }, [sessionId, signOut, userId]);
 
   if (!isLoaded) {
     return (
@@ -130,7 +145,7 @@ function AuthenticatedProduct() {
   }
   if (!isSignedIn || !userId) return <SignedOutRoutes />;
   return (
-    <StoreProvider key={userId} accountId={userId} getToken={getToken}>
+    <StoreProvider key={userId} accountId={userId} getToken={getToken} onSignOut={signOutAndForget}>
       <ProductRoutes />
     </StoreProvider>
   );

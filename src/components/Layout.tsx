@@ -10,12 +10,12 @@ import { AddFriendModal } from "./AddFriendModal";
 import { CloudStatusBadge } from "./CloudStatusBadge";
 import { GroupModal } from "./GroupModal";
 import { InvitationModal } from "./InvitationModal";
-import { BrandMark, GroupBadge, NavIcon } from "./Icons";
+import { BrandMark, GroupBadge, NavIcon, SignOutIcon } from "./Icons";
 import { loadSocialUnreadSummary } from "../social";
 import { Modal } from "./Modal";
 
 export function Layout() {
-  const { state, peopleById, currentPersonId, session, undo, getToken } = useStore();
+  const { state, peopleById, currentPersonId, session, undo, getToken, requestSignOut } = useStore();
   const { pathname } = useLocation();
   const [addingFriend, setAddingFriend] = useState(false);
   const [addingGroup, setAddingGroup] = useState(false);
@@ -65,7 +65,16 @@ export function Layout() {
         <div className="user">
           <Avatar person={me} size={26} />
           <span className="user-name">{me?.name}</span>
-          {session.accountId !== "local-owner" && <UserButton />}
+          {session.accountId !== "local-owner" && (
+            // Clerk's own sign-out cannot ask about unsent changes, so ours replaces it.
+            <UserButton appearance={{ elements: { userButtonPopoverActionButton__signOut: { display: "none" }, userButtonPopoverActionButton__signOutAll: { display: "none" } } }}>
+              {requestSignOut && (
+                <UserButton.MenuItems>
+                  <UserButton.Action label="Sign out" labelIcon={<SignOutIcon />} onClick={requestSignOut} />
+                </UserButton.MenuItems>
+              )}
+            </UserButton>
+          )}
         </div>
       </header>
 

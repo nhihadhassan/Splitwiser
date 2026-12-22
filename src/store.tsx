@@ -24,14 +24,15 @@ import {
   CloudSyncError,
   loadAuthorizedState,
   sendMutation,
+  tokenProviderFor,
   type TokenProvider,
 } from "./cloud";
 import { applyFinancialMutation } from "./domain";
 import {
   cachedSessionFor,
   cancelQueuedExpenseCreate,
-  clearOfflineAccount,
   loadOfflineAccount,
+  lockOfflineAccount,
   rebaseOfflineOutbox,
   replayOfflineOutbox,
   saveOfflineAccount,
@@ -39,6 +40,7 @@ import {
 import { ensureReconciliationWorkspace, removeExpenseFromReconciliation, syncExpenseToReconciliation } from "./reconciliation";
 import { seedState } from "./seed";
 import { normalizeExpenseCategory } from "./utils/categories";
+import { useGuardedSignOut } from "./components/useGuardedSignOut";
 
 export const ME = "me";
 
@@ -197,6 +199,8 @@ interface StoreValue {
   session: SessionProfile;
   currentPersonId: string;
   getToken: TokenProvider | null;
+  /** Signs out, asking first when changes have not been saved online. */
+  requestSignOut: (() => void) | null;
   undo: { message: string; run: () => void } | null;
   cloud: CloudControls;
 }
@@ -233,6 +237,8 @@ type StoreProviderProps = {
   children: ReactNode;
   accountId: string;
   getToken?: TokenProvider;
+  /** Signs out and erases this account's data from the device. */
+  onSignOut?: () => Promise<void>;
   localOnly?: boolean;
 };
 
@@ -240,7 +246,11 @@ function isMutationAction(action: Action): action is FinancialMutation {
   return action.type !== "replace" && action.type !== "hydrate" && action.type !== "applyCommand";
 }
 
-export function StoreProvider({ children, accountId, getToken, localOnly = false }: StoreProviderProps) {
+export function StoreProvider({ children, accountId, getToken: sessionToken, onSignOut, localOnly = false }: StoreProviderProps) {
+  const getToken = useMemo(
+    () => sessionToken ? tokenProviderFor(accountId, sessionToken) : undefined,
+    [accountId, sessionToken],
+  );
   const [state, rawDispatch] = useReducer(reducer, undefined, emptyState);
   const [session, setSession] = useState<SessionProfile | null>(localOnly ? LOCAL_SESSION : null);
   const [outbox, setOutbox] = useState<MutationCommand[]>([]);
@@ -278,14 +288,39 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
   }, []);
 
   const handleCloudError = useCallback((error: unknown) => {
-    if (error instanceof CloudSyncError && (error.status === 401 || error.status === 403)) {
+    const accessDenied = error instanceof CloudSyncError && error.accessDenied;
+    if (accessDenied) {
+      // Hide the ledger, but never drop unsent changes: the rejection may only
+      // mean an expired session or a sign-in configuration mistake.
       sessionRef.current = null;
       setSession(null);
-      void clearOfflineAccount(accountId).catch(() => undefined);
+      void lockOfflineAccount(accountId, { revision: cloudRevision.current, outbox: outboxRef.current }).catch(() => undefined);
     }
     setCloudError(error instanceof Error ? error.message : "Could not reach your private ledger.");
-    setCloudStatus(error instanceof CloudSyncError && error.status === 409 ? "conflict" : navigator.onLine ? "error" : "offline");
+    setCloudStatus(error instanceof CloudSyncError && error.status === 409 && !accessDenied ? "conflict" : navigator.onLine ? "error" : "offline");
   }, [accountId]);
+
+  // A 403 for one change can mean lost access or only that this change is not
+  // allowed. Ask for the ledger again to tell them apart before hiding it.
+  const handleRefusedChange = useCallback(async (refusal: CloudSyncError, provider: TokenProvider, signal: AbortSignal) => {
+    try {
+      const snapshot = await loadAuthorizedState(provider, signal);
+      if (signal.aborted) return;
+      if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403, true);
+      const visibleState = normalizeState(snapshot.state);
+      sessionRef.current = snapshot.session;
+      setSession(snapshot.session);
+      stateRef.current = visibleState;
+      rawDispatch({ type: "hydrate", state: visibleState });
+      setCloudError(`${refusal.message} Your unsent changes are still on this device. Choose which version to keep.`);
+      setCloudStatus("conflict");
+    } catch (error) {
+      if (signal.aborted) return;
+      handleCloudError(error instanceof CloudSyncError && error.accessDenied
+        ? error
+        : new CloudSyncError(refusal.message, refusal.status, true));
+    }
+  }, [accountId, handleCloudError]);
 
   const pullFromCloud = useCallback(async (background = false, discardOutbox = false) => {
     const signal = connection.current?.signal;
@@ -303,7 +338,7 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
     try {
       const snapshot = await loadAuthorizedState(getToken, signal);
       if (signal.aborted || flushing.current || cloudRevision.current !== startingRevision) return;
-      if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403);
+      if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403, true);
       if (discardOutbox) {
         adoptSnapshot(snapshot);
         outboxRef.current = [];
@@ -357,9 +392,11 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
           cloudRevision.current = cached.revision;
           outboxRef.current = cached.outbox;
           setOutbox(cached.outbox);
-          const cachedState = normalizeState(cached.state);
-          stateRef.current = cachedState;
-          rawDispatch({ type: "hydrate", state: cachedState });
+          if (cached.state) {
+            const cachedState = normalizeState(cached.state);
+            stateRef.current = cachedState;
+            rawDispatch({ type: "hydrate", state: cachedState });
+          }
           const cachedSession = cachedSessionFor(cached, accountId);
           if (cachedSession) {
             sessionRef.current = cachedSession;
@@ -404,7 +441,8 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
   }, [bootstrapped, cloudStatus, localOnly, pullFromCloud]);
 
   useEffect(() => {
-    if (localOnly || !bootstrapped || !session) return;
+    // The ref clears as soon as access is rejected, before this render's session does.
+    if (localOnly || !bootstrapped || !session || !sessionRef.current) return;
     void saveOfflineAccount({ accountId, revision: cloudRevision.current, state, outbox, session, updatedAt: Date.now() }).catch(() => undefined);
   }, [accountId, bootstrapped, localOnly, outbox, session, state]);
 
@@ -418,7 +456,7 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
       hasSession: Boolean(sessionRef.current),
     }) || !getToken || !signal || signal.aborted || !navigator.onLine) return;
     flushing.current = true;
-    let hasConflict = false;
+    let needsChoice = false;
     setCloudStatus("saving");
     setCloudError(null);
     try {
@@ -427,7 +465,7 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
         attemptedCommandId.current = command.id;
         const snapshot = await sendMutation(getToken, command, signal);
         if (signal.aborted) return;
-        if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403);
+        if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403, true);
         const pending = outboxRef.current.filter((item) => item.id !== command.id);
         adoptSnapshot(snapshot, pending);
         attemptedCommandId.current = null;
@@ -436,16 +474,19 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
       }
       if (!signal.aborted) setCloudStatus(navigator.onLine ? "synced" : "offline");
     } catch (error) {
-      hasConflict = error instanceof CloudSyncError && error.status === 409;
-      if (!signal.aborted) handleCloudError(error);
+      const refusedChange = error instanceof CloudSyncError && error.status === 403 && !error.accessDenied;
+      needsChoice = refusedChange || (error instanceof CloudSyncError && error.status === 409);
+      if (signal.aborted) return;
+      if (refusedChange) await handleRefusedChange(error, getToken, signal);
+      else handleCloudError(error);
     } finally {
       flushing.current = false;
       if (refreshAfterFlush.current) {
         refreshAfterFlush.current = false;
-        if (!signal.aborted && !hasConflict) void pullFromCloud();
+        if (!signal.aborted && !needsChoice) void pullFromCloud();
       }
     }
-  }, [accountId, adoptSnapshot, getToken, handleCloudError, localOnly, pullFromCloud]);
+  }, [accountId, adoptSnapshot, getToken, handleCloudError, handleRefusedChange, localOnly, pullFromCloud]);
 
   const autoFlushEnabled = shouldAutoFlushCloudQueue(cloudStatus);
 
@@ -531,7 +572,7 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
     try {
       const snapshot = await loadAuthorizedState(getToken, signal);
       if (signal.aborted) return;
-      if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403);
+      if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403, true);
       const rebased = rebaseOfflineOutbox(outboxRef.current, snapshot.revision);
       adoptSnapshot(snapshot, rebased);
       outboxRef.current = rebased;
@@ -543,6 +584,8 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
       setCloudStatus("conflict");
     }
   }, [accountId, adoptSnapshot, flushOutbox, getToken, handleCloudError]);
+
+  const signOut = useGuardedSignOut(accountId, outbox.length, onSignOut);
 
   const peopleById = useMemo(
     () => new Map(state.people.map((p) => [p.id, p])),
@@ -581,9 +624,10 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
       session,
       currentPersonId: session.personId,
       getToken: getToken ?? null,
+      requestSignOut: signOut.request,
       undo: undoTarget ? { message: `Added ${undoTarget.description}`, run: undoLastExpense } : null,
     }) : null,
-    [cloud, dispatch, getToken, peopleById, session, state, undoLastExpense, undoTarget],
+    [cloud, dispatch, getToken, peopleById, session, signOut.request, state, undoLastExpense, undoTarget],
   );
   if (!value) {
     return (
@@ -592,11 +636,18 @@ export function StoreProvider({ children, accountId, getToken, localOnly = false
         <h1>{cloudStatus === "offline" ? "Workspace unavailable offline" : cloudError ? "Could not open your workspace" : "Opening your workspace…"}</h1>
         {cloudStatus === "offline" && <p>Connect to the internet to open your ledger.</p>}
         {cloudError && <p role="alert">{cloudError}</p>}
-        {cloudError && cloudStatus !== "offline" && <button className="btn btn-secondary" type="button" onClick={() => void retryCloud()}>Retry</button>}
+        {cloudStatus !== "connecting" && outbox.length > 0 && (
+          <p>{outbox.length === 1 ? "1 unsent change is" : `${outbox.length} unsent changes are`} still on this device. This account can sync {outbox.length === 1 ? "it" : "them"} once the ledger opens again.</p>
+        )}
+        <div className="account-loading-actions">
+          {cloudError && cloudStatus !== "offline" && <button className="btn btn-secondary" type="button" onClick={() => void retryCloud()}>Retry</button>}
+          {cloudError && signOut.request && <button className="btn btn-secondary" type="button" onClick={signOut.request}>Sign out</button>}
+        </div>
+        {signOut.dialog}
       </main>
     );
   }
-  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
+  return <StoreContext.Provider value={value}>{children}{signOut.dialog}</StoreContext.Provider>;
 }
 
 export function useStore(): StoreValue {

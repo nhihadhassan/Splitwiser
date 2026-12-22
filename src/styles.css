@@ -2766,6 +2766,13 @@ a {
 }
 
 .auth-intro h1,
+.account-loading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
 .account-loading h1 {
   max-width: 640px;
   margin: 8px 0 20px;
