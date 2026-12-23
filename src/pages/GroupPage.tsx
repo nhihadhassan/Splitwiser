@@ -13,6 +13,7 @@ import { groupCurrency } from "../utils/currency";
 import { Avatar } from "../components/Avatar";
 import { ExpenseList } from "../components/ExpenseList";
 import { DeferredAddExpenseModal, preloadAddExpenseModal } from "../components/DeferredAddExpenseModal";
+import { tripDates } from "../utils/dates";
 import { SettleUpModal } from "../components/SettleUpModal";
 import { GroupModal } from "../components/GroupModal";
 import { GroupBadge } from "../components/Icons";
@@ -137,7 +138,7 @@ export function GroupPage() {
           >
             Add expense
           </button>
-          <button className="btn btn-primary" disabled={group.status === "closed"} onClick={() => setSettlingBlank(true)}>
+          <button className="btn btn-secondary" disabled={group.status === "closed"} onClick={() => setSettlingBlank(true)}>
             Settle
           </button>
         </div>
@@ -175,7 +176,7 @@ export function GroupPage() {
               <div><span>Your spend</span><strong>{formatMoney(totalSpent.get(currentPersonId) ?? 0, currency)}</strong></div>
               <div><span>Settlement progress</span><strong>{debts.length === 0 ? "Settled" : `${debts.length} remaining`}</strong></div>
             </div>
-            {(group.startDate || group.endDate) && <p className="group-dates">{group.startDate ?? "Start date open"} to {group.endDate ?? "End date open"}</p>}
+            {(group.startDate || group.endDate) && <p className="group-dates">{tripDates(group.startDate, group.endDate)}</p>}
             <div className="member-summary">
               <h2>Members</h2>
               {group.memberIds.map((id) => <span key={id}><Avatar person={peopleById.get(id)} size={28} />{id === currentPersonId ? "You" : peopleById.get(id)?.name}</span>)}

@@ -19,6 +19,23 @@ export function monthDay(date: string): { month: string; day: string } {
   return { month: MONTHS[Number(m) - 1] ?? "?", day: String(Number(d)) };
 }
 
+/** "Jan 15 to 18, 2027", or "Dec 30, 2026 to Jan 2, 2027" across a year. */
+export function tripDates(start?: string, end?: string): string {
+  const parts = (date: string) => ({ ...monthDay(date), year: date.slice(0, 4) });
+  if (!start || !end) {
+    const known = start ?? end;
+    if (!known) return "";
+    const { month, day, year } = parts(known);
+    return `${start ? "From" : "Until"} ${month} ${day}, ${year}`;
+  }
+  const from = parts(start);
+  const to = parts(end);
+  if (start === end) return `${from.month} ${from.day}, ${from.year}`;
+  if (from.year !== to.year) return `${from.month} ${from.day}, ${from.year} to ${to.month} ${to.day}, ${to.year}`;
+  const last = from.month === to.month ? to.day : `${to.month} ${to.day}`;
+  return `${from.month} ${from.day} to ${last}, ${to.year}`;
+}
+
 export function monthLabel(date: string): string {
   if (!isValidCalendarDate(date)) return "Date unavailable";
   const [y, m] = date.split("-");

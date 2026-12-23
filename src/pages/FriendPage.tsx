@@ -66,7 +66,7 @@ export function FriendPage() {
           >
             Add expense
           </button>
-          {balances.length <= 1 && <button className="btn btn-primary" type="button" onClick={() => openSettlement(balances[0]?.balance, balances[0]?.currency)}>
+          {balances.length <= 1 && <button className="btn btn-secondary" type="button" onClick={() => openSettlement(balances[0]?.balance, balances[0]?.currency)}>
             Settle
           </button>}
         </div>
