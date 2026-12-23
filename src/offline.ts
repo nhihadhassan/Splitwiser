@@ -8,7 +8,8 @@ const accountWrites = new Map<string, Promise<void>>();
 export interface OfflineAccountRecord {
   accountId: string;
   revision: number;
-  state: AppState;
+  /** Absent while access is locked: only unsent changes stay on the device. */
+  state?: AppState;
   outbox: MutationCommand[];
   session?: SessionProfile;
   updatedAt: number;
@@ -17,7 +18,7 @@ export interface OfflineAccountRecord {
 export function cachedSessionFor(record: OfflineAccountRecord, accountId: string): SessionProfile | null {
   if (record.accountId !== accountId || record.session?.accountId !== accountId) return null;
   const session = record.session;
-  return record.state.people.some((person) => person.id === session.personId) ? session : null;
+  return record.state?.people.some((person) => person.id === session.personId) ? session : null;
 }
 
 export function rebaseOfflineOutbox(commands: MutationCommand[], revision: number): MutationCommand[] {
@@ -100,6 +101,31 @@ export async function saveOfflineAccount(record: OfflineAccountRecord): Promise<
   await writeAccount(record.accountId, (store) => store.put(record));
 }
 
+/**
+ * Removes the cached ledger after access is rejected, keeping only unsent
+ * changes so the same account can sync them later. Pass the open workspace's
+ * queue when there is one; an empty queue never overrides a stored one.
+ */
+export async function lockOfflineAccount(
+  accountId: string,
+  current?: { revision: number; outbox: MutationCommand[] },
+): Promise<void> {
+  await writeAccount(accountId, (store) => {
+    const read = store.get(accountId) as IDBRequest<OfflineAccountRecord | undefined>;
+    // Read and write in one transaction so another tab cannot save in between.
+    read.onsuccess = () => {
+      const unsent = current?.outbox.length ? current : read.result;
+      if (!unsent?.outbox.length) {
+        store.delete(accountId);
+        return;
+      }
+      store.put({ accountId, revision: unsent.revision, outbox: unsent.outbox, updatedAt: Date.now() } satisfies OfflineAccountRecord);
+    };
+    return read;
+  });
+}
+
+/** Deletes everything, including unsent changes. Only for a deliberate sign-out. */
 export async function clearOfflineAccount(accountId: string): Promise<void> {
   await writeAccount(accountId, (store) => store.delete(accountId));
 }

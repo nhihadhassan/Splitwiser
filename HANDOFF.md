@@ -13,7 +13,9 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - Members receive only their groups and never reconciliation or other identity links.
 - Closed groups are read-only while lifecycle history remains preserved.
 - Mutation IDs are idempotent and writes use Blob ETag preconditions.
-- Signing out clears that account's cached financial snapshot and outbox.
+- Choosing Sign out clears that account's cached financial snapshot and outbox, after a warning when changes are unsent.
+- A rejected request or an expired session hides and removes the cached snapshot but keeps the outbox for the same account. Nothing except a deliberate sign-out, Undo, or choosing the online version may discard unsent changes.
+- A queued change is only sent with a session token that belongs to the account that made it.
 - Redis failure cannot block financial reads or writes.
 - Receipt OCR is local and suggestions are never saved without confirmation.
 
