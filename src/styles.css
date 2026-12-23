@@ -2889,7 +2889,6 @@ a {
   color: var(--color-text-secondary);
 }
 
-.auth-intro h1,
 .account-loading-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2897,6 +2896,7 @@ a {
   gap: 12px;
 }
 
+.auth-intro h1,
 .account-loading h1 {
   max-width: 640px;
   margin: 8px 0 20px;
