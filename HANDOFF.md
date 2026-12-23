@@ -1,4 +1,4 @@
-# Splitwiser Handoff
+# FairShare Handoff
 
 ## Current architecture
 

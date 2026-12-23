@@ -26,7 +26,7 @@ const OWNER_CAPABILITIES: CapabilitySet = {
 
 export function sessionFor(envelope: WorkspaceEnvelopeV3, accountId: string): SessionProfile {
   const link = envelope.accountLinks.find((item) => item.accountId === accountId && item.status === "active");
-  if (!link) throw new HttpError(403, "This account does not have access to Splitwiser.");
+  if (!link) throw new HttpError(403, "This account does not have access to FairShare.");
   const person = envelope.state.people.find((item) => item.id === link.personId);
   if (!person) throw new HttpError(403, "This account is not linked to a valid person.");
   return {

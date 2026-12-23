@@ -18,7 +18,7 @@ export type RouteTitleContext = {
 };
 
 function title(label: string): string {
-  return `${label} · Splitwiser`;
+  return `${label} · FairShare`;
 }
 
 export function resolveRouteTitle(pathname: string, context: RouteTitleContext): string {

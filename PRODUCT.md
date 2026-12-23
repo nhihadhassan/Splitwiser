@@ -1,8 +1,8 @@
-# Splitwiser Product
+# FairShare Product
 
 ## Promise
 
-Splitwiser gives a small, trusted group one calm place to record shared costs, understand who owes whom, talk about expenses, and settle up without exposing private ledger data.
+FairShare gives a small, trusted group one calm place to record shared costs, understand who owes whom, talk about expenses, and settle up without exposing private ledger data.
 
 ## Roles
 

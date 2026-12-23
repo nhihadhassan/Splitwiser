@@ -1,9 +1,9 @@
-# Splitwiser
+# FairShare
 
 **Live:** https://splitwiser-xi.vercel.app · *(invitation-only — the live app opens a sign-in wall;
 run it locally for a synthetic demo workspace, see below)*
 
-Splitwiser is a private, invitation-only shared-expense app for small groups. It keeps money in integer cents, supports exact payer and owed-share accounting, preserves closed-group history, and includes an owner-only reconciliation workspace.
+FairShare is a private, invitation-only shared-expense app for small groups. It keeps money in integer cents, supports exact payer and owed-share accounting, preserves closed-group history, and includes an owner-only reconciliation workspace.
 
 This public repository contains synthetic people, groups, expenses, statements, and receipts only. Production financial data and identity links live in private infrastructure and must never be committed.
 
