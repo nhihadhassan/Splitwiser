@@ -18,6 +18,7 @@ vi.mock("@upstash/redis", () => ({
     async expire() { return 1; }
     async set(key: string, value: unknown) { redisMemory.values.set(key, structuredClone(value)); return "OK"; }
     async get(key: string) { return structuredClone(redisMemory.values.get(key) ?? null); }
+    async mget(...keys: string[]) { return keys.map((key) => structuredClone(redisMemory.values.get(key) ?? null)); }
     async zadd(key: string, entry: { score: number; member: string }) {
       redisMemory.sorted.set(key, [...(redisMemory.sorted.get(key) ?? []), entry]);
       return 1;

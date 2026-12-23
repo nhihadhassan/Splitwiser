@@ -23,7 +23,7 @@ This public repository contains synthetic people, groups, expenses, statements, 
 
 | Concern | Choice |
 | --- | --- |
-| Framework | Next.js (App Router), React, TypeScript |
+| Framework | Vite, React, TypeScript, with Vercel Functions for the API |
 | Auth | Clerk, with authorized-party validation on every financial API |
 | Storage | Vercel Blob (private receipts), Upstash Redis / KV (social data) |
 | Offline | Account-scoped IndexedDB snapshots plus a mutation outbox |

@@ -4,6 +4,8 @@ import { applyFinancialMutation } from "../../src/domain.js";
 import { authorizeMutation, sessionFor } from "./authorization.js";
 import { clerkClient } from "./auth.js";
 import { HttpError } from "./http.js";
+import { isReceiptPath } from "./receiptPaths.js";
+import { validateMutation } from "./validation.js";
 
 const WORKSPACE_PATH = "private/workspace-v3.json";
 const MAX_MUTATION_IDS = 2_000;
@@ -41,12 +43,25 @@ async function validateReceiptMutation(
   if (mutation.type !== "addExpense" && mutation.type !== "updateExpense" && mutation.type !== "updateLinkedExpense") {
     return { command, receiptUsageBytes: envelope.receiptUsageBytes, removedReceiptPaths: [] };
   }
-  const previous = envelope.state.expenses.find((expense) => expense.id === mutation.expense.id)?.receipt;
+  const existing = envelope.state.expenses.find((expense) => expense.id === mutation.expense.id);
+  // Re-adding an existing expense changes nothing, so it must not touch its receipt.
+  if (mutation.type === "addExpense" && existing) return { command, receiptUsageBytes: envelope.receiptUsageBytes, removedReceiptPaths: [] };
+  const previous = existing?.receipt;
   const receipt = mutation.expense.receipt;
   if (!receipt) return { command, receiptUsageBytes: Math.max(0, envelope.receiptUsageBytes - (previous?.sizeBytes ?? 0)), removedReceiptPaths: previous ? [previous.storagePath] : [] };
-  if (receipt.id === previous?.id) return { command, receiptUsageBytes: envelope.receiptUsageBytes, removedReceiptPaths: [] };
-  const expectedPrefix = `private/receipts/${accountId}/`;
-  if (!receipt.storagePath.startsWith(expectedPrefix) || receipt.createdBy !== personId || receipt.width > 1600 || receipt.height > 1600 || receipt.width < 1 || receipt.height < 1) {
+  if (previous && receipt.id === previous.id && receipt.storagePath === previous.storagePath) {
+    // Same attachment: the stored file details stay as the server recorded them.
+    const { mimeType, sizeBytes, width, height, createdBy, createdAt } = previous;
+    const unchanged = { ...receipt, mimeType, sizeBytes, width, height, createdBy, createdAt };
+    return {
+      command: { ...command, mutation: { ...mutation, expense: { ...mutation.expense, receipt: unchanged } } },
+      receiptUsageBytes: envelope.receiptUsageBytes,
+      removedReceiptPaths: [],
+    };
+  }
+  const usedElsewhere = envelope.state.expenses.some((expense) => expense.id !== mutation.expense.id
+    && (expense.receipt?.id === receipt.id || expense.receipt?.storagePath === receipt.storagePath));
+  if (usedElsewhere || receipt.storagePath !== `private/receipts/${accountId}/${receipt.id}` || receipt.createdBy !== personId || receipt.width > 1600 || receipt.height > 1600 || receipt.width < 1 || receipt.height < 1) {
     throw new HttpError(400, "Receipt attachment metadata is invalid.");
   }
   const metadata = await head(receipt.storagePath, { token: blobToken() });
@@ -157,6 +172,7 @@ export async function applyMutationCommand(accountId: string, command: MutationC
   if (!command || typeof command.id !== "string" || command.id.length < 8 || command.id.length > 160 || !Number.isInteger(command.baseRevision) || !command.mutation) {
     throw new HttpError(400, "Mutation command is invalid.");
   }
+  validateMutation(command.mutation);
   for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
     const stored = await resolveWorkspaceSession(accountId);
     if (stored.envelope.appliedMutationIds.includes(command.id)) return stored.envelope;
@@ -181,8 +197,9 @@ export async function applyMutationCommand(accountId: string, command: MutationC
     };
     try {
       await writeWorkspace(envelope, stored.etag);
-      if (validated.removedReceiptPaths.length) {
-        void del(validated.removedReceiptPaths, { token: blobToken() }).catch(() => undefined);
+      const removable = validated.removedReceiptPaths.filter(isReceiptPath);
+      if (removable.length) {
+        void del(removable, { token: blobToken() }).catch(() => undefined);
       }
       return envelope;
     } catch (error) {

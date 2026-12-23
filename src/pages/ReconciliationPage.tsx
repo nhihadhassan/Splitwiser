@@ -6,6 +6,7 @@ import {
   type ChangeEvent,
   type MouseEvent,
 } from "react";
+import { toCsv } from "../utils/csv";
 import { useStore } from "../store";
 import type {
   Group,
@@ -584,7 +585,6 @@ export function ReconciliationPage() {
   }
 
   function exportCsv() {
-    const escape = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
     const rows = [
       ["side", "date", "description", "source", "currency", "original_amount", "posted_cad", "status", "reference"],
       ...transactions.map((item) => [
@@ -599,7 +599,7 @@ export function ReconciliationPage() {
         item.reference,
       ]),
     ];
-    download(`${trip}-transactions.csv`, rows.map((row) => row.map(escape).join(",")).join("\n"), "text/csv");
+    download(`${trip}-transactions.csv`, toCsv(rows), "text/csv");
   }
 
   function restoreRecovery(event: ChangeEvent<HTMLInputElement>) {
