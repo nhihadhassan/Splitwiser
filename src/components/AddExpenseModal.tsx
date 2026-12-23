@@ -18,6 +18,11 @@ const METHOD_LABELS: { id: SplitMethod; label: string }[] = [
   { id: "shares", label: "Shares" },
 ];
 
+/** A typed percentage, "33,3" or "33.3"; NaN when it is not a plain number. */
+function parsePercent(input: string): number {
+  return /^\s*\d*([.,]\d*)?\s*$/.test(input) ? Number(input.replace(",", ".")) : NaN;
+}
+
 export interface AddExpenseModalProps {
   onClose: () => void;
   /** preselect a group */
@@ -151,7 +156,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       const weights: number[] = [];
       let sum = 0;
       for (const id of activeIds) {
-        const value = Number(percent[id] ?? "");
+        const value = parsePercent(percent[id] ?? "");
         if (!Number.isFinite(value) || value < 0) return null;
         weights.push(value);
         sum += value;
@@ -178,11 +183,11 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     const cents = parseMoney(exact[id] ?? "");
     return sum + (Number.isNaN(cents) ? 0 : cents);
   }, 0);
-  const percentSum = activeIds.reduce((sum, id) => sum + (Number(percent[id]) || 0), 0);
+  const percentSum = activeIds.reduce((sum, id) => sum + (parsePercent(percent[id] ?? "") || 0), 0);
   const fullSplitId = method === "percentage"
     ? activeIds.find((id) =>
         activeIds.every((participantId) =>
-          Number(percent[participantId] ?? "0") === (participantId === id ? 100 : 0),
+          parsePercent(percent[participantId] ?? "0") === (participantId === id ? 100 : 0),
         ),
       )
     : undefined;
@@ -560,9 +565,8 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
                 <>
                   <input
                     aria-label={`${person?.name ?? "Participant"} percentage`}
-                    type="number"
-                    min="0"
-                    max="100"
+                    type="text"
+                    inputMode="decimal"
                     placeholder="0"
                     value={percent[id] ?? ""}
                     onChange={(e) => { setSplitEdited(true); setPercent({ ...percent, [id]: e.target.value }); }}

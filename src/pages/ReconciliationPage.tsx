@@ -85,6 +85,12 @@ function groupType(leftCount: number, rightCount: number): string {
   return `${leftCount} left ↔ ${rightCount} right`;
 }
 
+/** A typed amount in cents, allowing a leading minus; NaN when it is not a number. */
+function typedCents(input: string): number {
+  const text = input.trim();
+  return text.startsWith("-") ? -parseMoney(text.slice(1)) : parseMoney(text);
+}
+
 export function ReconciliationPage() {
   const { state, dispatch } = useStore();
   const workspace = state.reconciliation.workspace as ReconciliationWorkspace;
@@ -167,7 +173,7 @@ export function ReconciliationPage() {
   const transactions = workspace.transactions.filter((item) => item.tripId === trip);
   const sources = workspace.sources.filter((item) => item.tripId === trip);
   const totals = reconciliationTotals(workspace, trip);
-  const cash = cashSummary(workspace, Math.round((Number(endingCash) || 0) * 100), trip);
+  const cash = cashSummary(workspace, typedCents(endingCash) || 0, trip);
   const confirmedGroups = workspace.matchGroups.filter((group) => group.tripId === trip && group.status === "confirmed");
   const matchedIds = new Set(confirmedGroups.flatMap((group) => [...group.leftIds, ...group.rightIds]));
   const exceptionIds = new Set(
@@ -175,8 +181,8 @@ export function ReconciliationPage() {
   );
   const suggestedIds = new Set(suggestions.flatMap((item) => [...item.leftIds, ...item.rightIds]));
   const searchNeedle = normalizeSearch(query);
-  const minCents = minAmount === "" ? null : Math.round(Number(minAmount) * 100);
-  const maxCents = maxAmount === "" ? null : Math.round(Number(maxAmount) * 100);
+  const minCents = minAmount === "" ? null : typedCents(minAmount);
+  const maxCents = maxAmount === "" ? null : typedCents(maxAmount);
 
   function queueFor(item: ReconciliationTransaction): QueueTab {
     if (item.status === "excluded") return "excluded";
@@ -209,7 +215,7 @@ export function ReconciliationPage() {
   const byId = new Map(workspace.transactions.map((item) => [item.id, item]));
   const selectedLeftTotal = selectedLeft.reduce((sum, id) => sum + (byId.get(id)?.postedCadCents ?? 0), 0);
   const selectedRightTotal = selectedRight.reduce((sum, id) => sum + (byId.get(id)?.postedCadCents ?? 0), 0);
-  const adjustmentCents = Math.round((Number(adjustment) || 0) * 100);
+  const adjustmentCents = typedCents(adjustment) || 0;
   const remainingDifference = selectedLeftTotal - selectedRightTotal - adjustmentCents;
   const canConfirm = !isClosed
     && selectedLeft.length > 0
