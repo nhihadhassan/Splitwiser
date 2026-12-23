@@ -2,6 +2,7 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { requireAccountId } from "../_lib/auth.js";
 import { errorResponse, HttpError, json, methodNotAllowed, readJson } from "../_lib/http.js";
 import { blobToken, resolveWorkspaceSession } from "../_lib/workspace.js";
+import { assertUploadAllowance } from "../_lib/uploads.js";
 
 type ClientPayload = { groupId?: string; receiptId?: string };
 
@@ -31,6 +32,7 @@ export default {
           if (!payload.receiptId || !/^[A-Za-z0-9_-]{8,128}$/.test(payload.receiptId)) throw new HttpError(400, "Receipt identifier is invalid.");
           const expectedPath = `private/receipts/${accountId}/${payload.receiptId}`;
           if (pathname !== expectedPath) throw new HttpError(400, "Receipt upload path is invalid.");
+          await assertUploadAllowance(envelope, accountId, blobToken());
           return {
             allowedContentTypes: ["image/jpeg", "image/webp"],
             maximumSizeInBytes: 1_000_000,

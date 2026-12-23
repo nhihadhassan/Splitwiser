@@ -71,6 +71,11 @@ async function consumeWriteAllowance(redis: Redis, accountId: string): Promise<v
   }
 }
 
+/** One command for a whole page of messages, to spare the free allowance. */
+async function readItems(redis: Redis, ids: string[]): Promise<Array<SocialItem | null>> {
+  return ids.length ? redis.mget<Array<SocialItem | null>>(...ids.map(itemKey)) : [];
+}
+
 export async function listSocial(
   envelope: WorkspaceEnvelopeV3,
   session: SessionProfile,
@@ -81,7 +86,7 @@ export async function listSocial(
   const redis = redisClient();
   const ids = await redis.zrange<string[]>(groupKey(groupId), after ? `(${after}` : "-inf", "+inf", { byScore: true });
   const boundedIds = ids.slice(-100);
-  const values = await Promise.all(boundedIds.map((id) => redis.get<SocialItem>(itemKey(id))));
+  const values = await readItems(redis, boundedIds);
   const items = values.filter((item): item is SocialItem => Boolean(item));
   const readCursor = Number(await redis.get<number>(`social:read:${session.accountId}:${groupId}`) ?? 0);
   return { items, unread: items.filter((item) => item.createdAt > readCursor && item.authorPersonId !== session.personId).length, readOnly: false };
@@ -100,7 +105,7 @@ export async function unreadSocialSummary(
   const pairs = await Promise.all(groupIds.map(async (groupId) => {
     const ids = await redis.zrange<string[]>(groupKey(groupId), "-inf", "+inf", { byScore: true });
     const [values, cursor] = await Promise.all([
-      Promise.all(ids.slice(-100).map((id) => redis.get<SocialItem>(itemKey(id)))),
+      readItems(redis, ids.slice(-100)),
       redis.get<number>(`social:read:${session.accountId}:${groupId}`),
     ]);
     const readCursor = Number(cursor ?? 0);

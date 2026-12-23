@@ -158,9 +158,12 @@ export function authorizeMutation(
     if (group.status === "closed") throw new HttpError(409, "This group is closed and read-only.");
   }
   if (financialGroupIds.includes(null)) {
+    // Outside a group, a member may only involve people they can already see.
+    const visible = new Set(authorizedSnapshot(envelope, session).state.people.map((person) => person.id));
     if (mutation.type === "addSettlement") {
       const { fromId, toId } = mutation.settlement;
       if (fromId !== session.personId && toId !== session.personId) throw new HttpError(403, "You cannot change this settlement.");
+      if (!visible.has(fromId) || !visible.has(toId)) throw new HttpError(403, "You cannot record a payment with this person.");
     }
     if (mutation.type === "deleteSettlement") {
       const settlement = envelope.state.settlements.find((item) => item.id === mutation.settlementId);
@@ -175,8 +178,10 @@ export function authorizeMutation(
         : undefined;
     const submittedExpense = mutation.type === "addExpense" || mutation.type === "updateExpense" ? mutation.expense : undefined;
     for (const expense of [existingExpense, submittedExpense].filter((item): item is NonNullable<typeof item> => Boolean(item))) {
-      if (!expense.splits.some((split) => split.personId === session.personId)) throw new HttpError(403, "You cannot change this financial item.");
+      // A zero share is not taking part: it would let someone assign debt between other people.
+      if (!expense.splits.some((split) => split.personId === session.personId && (split.owes > 0 || split.paid > 0))) throw new HttpError(403, "You cannot change this financial item.");
       if (expense.splits.some((split) => !envelope.state.people.some((person) => person.id === split.personId))) throw new HttpError(400, "Expense participant was not found.");
+      if (expense.splits.some((split) => !visible.has(split.personId))) throw new HttpError(403, "You cannot add this person to an expense.");
     }
   }
   if (mutation.type === "addExpense" || mutation.type === "updateExpense") {

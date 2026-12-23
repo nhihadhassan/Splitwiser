@@ -3462,3 +3462,12 @@ a {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* iOS zooms the page when a focused field's text is under 16px. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], .amount-input input),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
