@@ -18,25 +18,18 @@ const signedOut = (path: string) => renderToStaticMarkup(
 );
 
 describe("the site footer", () => {
-  it("lists the other projects on the sign-in screen", () => {
-    const markup = signedOut("/");
+  it.each([
+    ["on the sign-in screen", () => signedOut("/")],
+    ["to invited people", () => signedOut("/join")],
+    // Without an account service, development opens the signed-in screens.
+    ["once signed in", () => renderToStaticMarkup(<MemoryRouter><App /></MemoryRouter>)],
+  ])("credits the maker and lists every project %s", (_, render) => {
+    const markup = render();
     expect(markup).toContain(MAKER);
-    expect(markup).toContain('<ul aria-labelledby="more-projects">');
-    for (const site of ["reeltalk", "geomaster", "bhalo"]) {
+    expect(markup).toContain('<ul aria-labelledby="projects">');
+    for (const site of ["reeltalk", "geomaster", "bhalo", "encore", "budgetbuddy"]) {
       expect(markup).toContain(`href="https://${site}.nhihadhassan.ca"`);
     }
-  });
-
-  it("shows only the maker to invited people", () => {
-    const markup = signedOut("/join");
-    expect(markup).toContain(MAKER);
-    expect(markup).not.toContain("More projects");
-  });
-
-  it("shows only the maker once signed in", () => {
-    // Without an account service, development opens the signed-in screens.
-    const markup = renderToStaticMarkup(<MemoryRouter><App /></MemoryRouter>);
-    expect(markup).toContain(MAKER);
-    expect(markup).not.toContain("More projects");
+    expect(markup).toContain('<span aria-current="true">FairShare, shared expenses</span>');
   });
 });
