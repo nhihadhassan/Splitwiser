@@ -1,6 +1,6 @@
 # FairShare
 
-**Live:** https://splitwiser-xi.vercel.app · *(invitation-only — the live app opens a sign-in wall;
+**Live:** https://fairshare.nhihadhassan.ca · *(invitation-only — the live app opens a sign-in wall;
 run it locally for a synthetic demo workspace, see below)*
 
 FairShare is a private, invitation-only shared-expense app for small groups. It keeps money in integer cents, supports exact payer and owed-share accounting, preserves closed-group history, and includes an owner-only reconciliation workspace.

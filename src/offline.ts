@@ -86,6 +86,12 @@ export async function loadOfflineAccount(accountId: string): Promise<OfflineAcco
   return (await transaction("readonly", (store) => store.get(accountId))) ?? null;
 }
 
+/** Changes on this device that never reached the server, for every account. */
+export async function countUnsentChanges(): Promise<number> {
+  const records = await transaction<OfflineAccountRecord[]>("readonly", (store) => store.getAll());
+  return records.reduce((total, record) => total + record.outbox.length, 0);
+}
+
 async function writeAccount<T>(accountId: string, operation: (store: IDBObjectStore) => IDBRequest<T>): Promise<void> {
   const previous = accountWrites.get(accountId) ?? Promise.resolve();
   const write = previous.catch(() => undefined).then(async () => { await transaction("readwrite", operation); });

@@ -15,6 +15,7 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - Mutation IDs are idempotent and writes use Blob ETag preconditions.
 - Choosing Sign out clears that account's cached financial snapshot and outbox, after a warning when changes are unsent.
 - A rejected request or an expired session hides and removes the cached snapshot but keeps the outbox for the same account. Nothing except a deliberate sign-out, Undo, or choosing the online version may discard unsent changes.
+- The app moved to `fairshare.nhihadhassan.ca`. The old Vercel address must keep opening the app, never redirect: unsent changes exist only in that address's browser storage. `MovedNotice` offers the new address there once nothing is unsent.
 - A queued change is only sent with a session token that belongs to the account that made it.
 - Redis failure cannot block financial reads or writes.
 - Receipt OCR is local and suggestions are never saved without confirmation.

@@ -27,7 +27,7 @@ function authorizedParties(request: Request): string[] {
   }
   if (configured?.length) return configured;
   if (process.env.VERCEL_ENV === "production") {
-    return ["https://splitwiser-xi.vercel.app"];
+    return ["https://fairshare.nhihadhassan.ca", "https://splitwiser-xi.vercel.app"];
   }
   return [requestOrigin];
 }

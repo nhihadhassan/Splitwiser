@@ -13,6 +13,7 @@ import { InvitationModal } from "./InvitationModal";
 import { BrandMark, GroupBadge, NavIcon, SignOutIcon } from "./Icons";
 import { loadSocialUnreadSummary } from "../social";
 import { Modal } from "./Modal";
+import { MovedNotice } from "./MovedNotice";
 
 export function Layout() {
   const { state, peopleById, currentPersonId, session, undo, getToken, requestSignOut } = useStore();
@@ -146,6 +147,7 @@ export function Layout() {
             })}
         </nav>
 
+        <MovedNotice signedIn />
         <Outlet />
       </div>
 

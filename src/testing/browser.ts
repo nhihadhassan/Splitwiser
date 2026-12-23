@@ -24,6 +24,7 @@ export function fakeIndexedDB() {
           oncomplete: undefined as (() => void) | undefined,
           objectStore: () => ({
             get: (key: string) => enqueue(() => structuredClone(rows.get(key))),
+            getAll: () => enqueue(() => structuredClone([...rows.values()])),
             put: (row: Row) => { const copy = structuredClone(row); return enqueue(() => { rows.set(copy.accountId, copy); }); },
             delete: (key: string) => enqueue(() => { rows.delete(key); }),
           }),
@@ -103,8 +104,10 @@ export function installBrowser() {
     createTextNode: (value: string) => Object.assign(create(3, "#text"), { nodeValue: value }),
     getElementById: () => null,
   });
+  const location = { origin: "https://app.example", assign: vi.fn() };
   const window = {
     document,
+    location,
     HTMLIFrameElement: class {},
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
@@ -125,6 +128,7 @@ export function installBrowser() {
     root: root as unknown as Element,
     database,
     navigator,
+    location,
     text: () => body.textContent,
     /** Runs a rendered button's React click handler. */
     click(label: string) {
