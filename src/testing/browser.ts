@@ -53,6 +53,8 @@ class FakeNode {
   [key: string]: unknown;
   constructor(public nodeType: number, public nodeName: string) {}
   get tagName() { return this.nodeName; }
+  /** React reads this on a <select>; tests read the chosen value from its props instead. */
+  get options(): FakeNode[] { return []; }
   get firstChild() { return this.childNodes[0] ?? null; }
   get lastChild() { return this.childNodes[this.childNodes.length - 1] ?? null; }
   get nextSibling(): FakeNode | null { return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this) + 1] ?? null; }

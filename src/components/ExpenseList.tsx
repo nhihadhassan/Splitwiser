@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 import type { Expense, Settlement } from "../types";
 import { useStore } from "../store";
 import { formatMoney, splitEqually } from "../utils/money";
-import { expenseCurrency, settlementCurrency } from "../utils/currency";
+import {
+  expenseCurrency, formatRate, hasOriginalSplits, isForeign, normalizedCurrency, rateSource, settlementCurrency, splitsFromOriginals,
+} from "../utils/currency";
 import { monthDay, monthLabel } from "../utils/dates";
 import { CATEGORY_META } from "../utils/categories";
 import { Avatar } from "./Avatar";
@@ -56,18 +58,21 @@ export function ExpenseList({
   }
 
   function applyQuickSplit(expense: Expense, personId?: string) {
-    const equalShares = personId ? null : splitEqually(expense.amount, expense.splits.length);
+    // A cost entered abroad is split in its own currency first, then the home cents follow.
+    const originalTotal = isForeign(expense) && hasOriginalSplits(expense) ? expense.originalAmountMinor : undefined;
+    const total = originalTotal ?? expense.amount;
+    const equalShares = personId ? null : splitEqually(total, expense.splits.length);
+    const owes = expense.splits.map((split, index) => personId
+      ? split.personId === personId ? total : 0
+      : equalShares?.[index] ?? 0);
     dispatch({
       type: "updateExpense",
       expense: {
         ...expense,
         splitMethod: personId ? "percentage" : "equally",
-        splits: expense.splits.map((split, index) => ({
-          ...split,
-          owes: personId
-            ? split.personId === personId ? expense.amount : 0
-            : equalShares?.[index] ?? 0,
-        })),
+        splits: originalTotal
+          ? splitsFromOriginals(expense.amount, expense.splits.map((split, index) => ({ ...split, owesOriginal: owes[index] })))
+          : expense.splits.map((split, index) => ({ ...split, owes: owes[index] })),
       },
     });
   }
@@ -145,6 +150,10 @@ export function ExpenseList({
         const e = item.expense;
         const { month: m, day } = monthDay(e.date);
         const currency = expenseCurrency(state, e);
+        // Set when the cost was entered in another currency; every figure then shows both.
+        const abroad = isForeign({ originalCurrency: e.originalCurrency, homeCurrency: currency }) && e.originalAmountMinor
+          ? normalizedCurrency(e.originalCurrency) : null;
+        const alongside = (minor: number | undefined) => (abroad && minor != null ? ` (${formatMoney(minor, abroad)})` : "");
         const payers = e.splits.filter((s) => s.paid > 0);
         const payerName = (personId: string) => personId === currentPersonId ? "You" : peopleById.get(personId)?.name ?? "A member";
         const mySplit = e.splits.find((s) => s.personId === currentPersonId);
@@ -156,10 +165,11 @@ export function ExpenseList({
         const expenseReadOnly = readOnly || Boolean(e.groupId && state.groups.find((group) => group.id === e.groupId)?.status === "closed");
         const isOpen = openId === e.id;
         const notePreview = e.notes?.replace(/^Imported from Wanderlog:\s*/i, "") ?? "No note";
+        const share = (split: Expense["splits"][number]) => (abroad ? split.owesOriginal : undefined) ?? split.owes;
         const fullSplitId = e.splits.find(
           (split) =>
-            split.owes === e.amount &&
-            e.splits.every((candidate) => candidate.personId === split.personId || candidate.owes === 0),
+            share(split) > 0 &&
+            e.splits.every((candidate) => candidate.personId === split.personId || share(candidate) === 0),
         )?.personId;
 
         return (
@@ -207,6 +217,7 @@ export function ExpenseList({
                   {payers.length === 1 ? `${payerName(payers[0].personId)} paid` : "Total paid"}
                 </div>
                 <div className="fig-value">{formatMoney(e.amount, currency)}</div>
+                {abroad && <div className="fig-label">{formatMoney(e.originalAmountMinor!, abroad)}</div>}
               </div>
               <div className="fig">
                 {!involved ? (
@@ -226,13 +237,19 @@ export function ExpenseList({
             {isOpen && (
               <div className="expense-detail" id={`expense-detail-${e.id}`}>
                 <div>
-                  {payers.map(({ personId, paid }, index) => (
+                  {payers.map(({ personId, paid, paidOriginal }, index) => (
                     <span key={personId}>
-                      {index > 0 && " · "}<strong>{payerName(personId)}</strong> paid {formatMoney(paid, currency)}
+                      {index > 0 && " · "}<strong>{payerName(personId)}</strong> paid {formatMoney(paid, currency)}{alongside(paidOriginal)}
                     </span>
                   ))}
                   {e.notes && <span className="detail-note">, “{e.notes}”</span>}
                 </div>
+                {abroad && (
+                  <p className="fx-note">
+                    Entered as {formatMoney(e.originalAmountMinor!, abroad)}
+                    {e.fx && e.fx.source !== "identity" && ` · ${formatRate(e.fx.rate, abroad, currency)} · ${rateSource(e.fx)}`}
+                  </p>
+                )}
                 {e.receipt && (
                   <button className="receipt-link" type="button" onClick={() => void openReceipt(e)}>
                     View private receipt <span>{Math.ceil(e.receipt.sizeBytes / 1024)} KB</span>
@@ -246,7 +263,7 @@ export function ExpenseList({
                       <li key={s.personId}>
                         <Avatar person={person} size={20} />
                         {person?.id === currentPersonId ? "You owe" : `${person?.name} owes`}{" "}
-                        {formatMoney(s.owes, currency)}
+                        {formatMoney(s.owes, currency)}{alongside(s.owesOriginal)}
                       </li>
                     );
                   })}

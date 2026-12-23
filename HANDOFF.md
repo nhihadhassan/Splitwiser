@@ -12,6 +12,8 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - Paid totals and owed totals each equal the expense amount.
 - Members receive only their groups and never reconciliation or other identity links.
 - Closed groups are read-only while lifecycle history remains preserved.
+- A cost entered in another currency keeps both amounts. It is split in the original currency first; home-currency cents then follow by largest remainder. The server checks that the rate gives exactly the home total and that every share is within one cent of its proportion.
+- Editing a foreign cost keeps its saved rate until someone asks for another. "My card charged" stores the rate that gives exactly the charged amount.
 - Mutation IDs are idempotent and writes use Blob ETag preconditions.
 - Choosing Sign out clears that account's cached financial snapshot and outbox, after a warning when changes are unsent.
 - A rejected request or an expired session hides and removes the cached snapshot but keeps the outbox for the same account. Nothing except a deliberate sign-out, Undo, or choosing Discard or Keep theirs for a held change may discard unsent changes.
