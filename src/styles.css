@@ -2817,12 +2817,22 @@ a {
   border-top: 1px solid var(--color-border-default);
 }
 
-.site-footer,
-.site-footer-projects,
-.site-footer ul {
+.site-footer {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
+  gap: 0 32px;
+}
+
+.site-footer-projects {
+  display: flex;
+  align-items: flex-start;
+  gap: 0 20px;
+}
+
+.site-footer ul {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
   gap: 0 20px;
 }
 
@@ -2844,16 +2854,26 @@ a {
   list-style: none;
 }
 
+.site-footer p,
+.site-footer a,
+.site-footer span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
 .site-footer p {
   color: var(--color-text-tertiary);
   font-weight: 600;
 }
 
 .site-footer a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
   color: var(--color-text-secondary);
+}
+
+.site-footer span {
+  color: var(--color-text-primary);
+  font-weight: 500;
 }
 
 .site-footer a:hover {
@@ -3349,13 +3369,12 @@ a {
     font-size: clamp(40px, 14vw, 62px);
   }
 
-  .site-footer-projects,
-  .site-footer ul {
+  .site-footer-projects {
     display: block;
   }
 
-  .site-footer-projects p {
-    padding-top: 12px;
+  .site-footer ul {
+    grid-template-columns: 1fr 1fr;
   }
 
   .group-overview .overview-totals,

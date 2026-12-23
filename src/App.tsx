@@ -97,7 +97,7 @@ function AuthShell({ joining = false }: { joining?: boolean }) {
           <p className="auth-legal"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></p>
         </div>
       </main>
-      <SiteFooter projects={!joining} />
+      <SiteFooter />
     </div>
   );
 }
