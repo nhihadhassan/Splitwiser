@@ -67,9 +67,9 @@ describe("static 404 document", () => {
     const page = await readFile(new URL("../public/404.html", import.meta.url), "utf8");
     const lowerPage = page.toLowerCase();
 
-    expect(page).toContain("Page not found · Splitwiser");
+    expect(page).toContain("Page not found · FairShare");
     expect(page).toContain('content="noindex, nofollow, noarchive, nosnippet"');
-    expect(page).toContain('<a href="/">Go to Splitwiser</a>');
+    expect(page).toContain('<a href="/">Go to FairShare</a>');
     expect(page).toContain("#E7BF67");
     for (const privateMarker of ["groupid", "friendid", "balance", "receipt", "clerk", "__clerk_ticket", "workspace-v3"]) {
       expect(lowerPage).not.toContain(privateMarker);

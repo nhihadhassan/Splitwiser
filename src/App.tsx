@@ -1,9 +1,10 @@
 import { ClerkProvider, SignIn, useAuth } from "@clerk/react";
-import { lazy, Suspense, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { clearOfflineAccount } from "./offline";
+import { clearOfflineAccount, lockOfflineAccount } from "./offline";
 import { StoreProvider, useStore } from "./store";
 import { Layout } from "./components/Layout";
+import { MovedNotice } from "./components/MovedNotice";
 import { Dashboard } from "./pages/Dashboard";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { PRODUCT_ROUTE_PATHS, resolveRouteTitle, type RouteTitleContext } from "./routing";
@@ -79,15 +80,20 @@ function ProductRoutes() {
 function AuthShell({ joining = false }: { joining?: boolean }) {
   return (
     <main className="auth-shell">
+      {/* An invitation is finished where it was opened; the notice follows once signed in. */}
+      {!joining && <MovedNotice signedIn={false} />}
       <section className="auth-intro" aria-labelledby="auth-title">
         <p className="eyebrow">Private shared ledger</p>
-        <h1 id="auth-title">{joining ? "You’re invited to Splitwiser." : "Settle the trip, keep the friendship."}</h1>
-        <p>{joining ? "Sign in or create your account. Your invitation securely connects it to the person your host selected, then you’ll see the shared trips you belong to." : "Splitwiser is invitation-only. Sign in with the account that received your invitation."}</p>
+        <h1 id="auth-title">{joining ? "You’re invited to FairShare." : "Settle the trip, keep the friendship."}</h1>
+        <p>{joining ? "Sign in or create your account. Your invitation securely connects it to the person your host selected, then you’ll see the shared trips you belong to." : "FairShare is invitation-only. Sign in with the account that received your invitation."}</p>
         {joining && <p className="muted-copy">One account belongs to one person. The invitation expires after seven days.</p>}
       </section>
-      {joining
-        ? <SignIn routing="path" path="/join" />
-        : <SignIn routing="hash" />}
+      <div>
+        {joining
+          ? <SignIn routing="path" path="/join" />
+          : <SignIn routing="hash" />}
+        <p className="auth-legal"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></p>
+      </div>
     </main>
   );
 }
@@ -106,9 +112,10 @@ function SignedOutRoutes() {
   );
 }
 
-function AuthenticatedProduct() {
-  const { isLoaded, isSignedIn, userId, getToken } = useAuth();
+export function AuthenticatedProduct() {
+  const { isLoaded, isSignedIn, userId, sessionId, getToken, signOut } = useAuth();
   const previousAccount = useRef<string | null>(null);
+  const signingOut = useRef<string | null>(null);
   const loadingContext = useMemo<RouteTitleContext>(() => ({ authState: "loading" }), []);
 
   useEffect(() => {
@@ -116,21 +123,35 @@ function AuthenticatedProduct() {
     if (isLoaded && !isSignedIn && previousAccount.current) {
       const accountId = previousAccount.current;
       previousAccount.current = null;
-      void clearOfflineAccount(accountId).catch(() => undefined);
+      // A session can also end by expiring. Only a sign-out chosen here may
+      // delete unsent changes; otherwise they wait for this account to return.
+      const forget = signingOut.current === accountId ? clearOfflineAccount : lockOfflineAccount;
+      void forget(accountId).catch(() => undefined);
     }
   }, [isLoaded, isSignedIn, userId]);
+
+  const signOutAndForget = useCallback(async () => {
+    if (!userId) return;
+    signingOut.current = userId;
+    try {
+      await signOut(sessionId ? { sessionId } : undefined);
+      await clearOfflineAccount(userId).catch(() => undefined);
+    } finally {
+      signingOut.current = null;
+    }
+  }, [sessionId, signOut, userId]);
 
   if (!isLoaded) {
     return (
       <>
         <DocumentTitle context={loadingContext} />
-        <main className="account-loading"><p>Opening Splitwiser…</p></main>
+        <main className="account-loading"><p>Opening FairShare…</p></main>
       </>
     );
   }
   if (!isSignedIn || !userId) return <SignedOutRoutes />;
   return (
-    <StoreProvider key={userId} accountId={userId} getToken={getToken}>
+    <StoreProvider key={userId} accountId={userId} getToken={getToken} onSignOut={signOutAndForget}>
       <ProductRoutes />
     </StoreProvider>
   );

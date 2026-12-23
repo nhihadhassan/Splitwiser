@@ -825,7 +825,7 @@ export function ReconciliationPage() {
           <summary>More</summary>
           <div>
             <button type="button" onClick={exportCsv}>Export transactions CSV</button>
-            <button type="button" onClick={() => download("splitwiser-reconciliation-recovery.json", JSON.stringify(workspace, null, 2), "application/json")}>Download recovery</button>
+            <button type="button" onClick={() => download("fairshare-reconciliation-recovery.json", JSON.stringify(workspace, null, 2), "application/json")}>Download recovery</button>
             <label>Restore recovery<input type="file" accept=".json,application/json" onChange={restoreRecovery} /></label>
           </div>
         </details>

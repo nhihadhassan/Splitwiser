@@ -9,10 +9,10 @@ import { legacyHashDestination, resolveRouteTitle } from "./routing";
 describe("application routing", () => {
   it("recognizes clean routes and compatibility titles", () => {
     const context = { authState: "signed-in" as const };
-    expect(resolveRouteTitle("/", context)).toBe("Overview · Splitwiser");
-    expect(resolveRouteTitle("/groups", context)).toBe("Groups · Splitwiser");
-    expect(resolveRouteTitle("/all", context)).toBe("Activity · Splitwiser");
-    expect(resolveRouteTitle("/settlements", context)).toBe("Overview · Splitwiser");
+    expect(resolveRouteTitle("/", context)).toBe("Overview · FairShare");
+    expect(resolveRouteTitle("/groups", context)).toBe("Groups · FairShare");
+    expect(resolveRouteTitle("/all", context)).toBe("Activity · FairShare");
+    expect(resolveRouteTitle("/settlements", context)).toBe("Overview · FairShare");
   });
 
   it("uses authorized client-side names only when they are available", () => {
@@ -21,16 +21,16 @@ describe("application routing", () => {
       groupNames: new Map([["group-safe", "Weekend trip"]]),
       friendNames: new Map([["friend-safe", "Taylor"]]),
     };
-    expect(resolveRouteTitle("/groups/group-safe", context)).toBe("Weekend trip · Splitwiser");
-    expect(resolveRouteTitle("/friends/friend-safe", context)).toBe("Taylor · Splitwiser");
-    expect(resolveRouteTitle("/groups/missing", context)).toBe("Group · Splitwiser");
+    expect(resolveRouteTitle("/groups/group-safe", context)).toBe("Weekend trip · FairShare");
+    expect(resolveRouteTitle("/friends/friend-safe", context)).toBe("Taylor · FairShare");
+    expect(resolveRouteTitle("/groups/missing", context)).toBe("Group · FairShare");
   });
 
   it("keeps authentication and error titles generic", () => {
-    expect(resolveRouteTitle("/join", { authState: "signed-out" })).toBe("Invitation · Splitwiser");
-    expect(resolveRouteTitle("/groups", { authState: "loading" })).toBe("Opening · Splitwiser");
-    expect(resolveRouteTitle("/groups", { authState: "signed-out" })).toBe("Sign in · Splitwiser");
-    expect(resolveRouteTitle("/not-a-route", { authState: "signed-in" })).toBe("Page not found · Splitwiser");
+    expect(resolveRouteTitle("/join", { authState: "signed-out" })).toBe("Invitation · FairShare");
+    expect(resolveRouteTitle("/groups", { authState: "loading" })).toBe("Opening · FairShare");
+    expect(resolveRouteTitle("/groups", { authState: "signed-out" })).toBe("Sign in · FairShare");
+    expect(resolveRouteTitle("/not-a-route", { authState: "signed-in" })).toBe("Page not found · FairShare");
   });
 
   it("moves recognized legacy hashes to clean URLs once", () => {

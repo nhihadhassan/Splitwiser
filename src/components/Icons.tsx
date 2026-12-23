@@ -191,3 +191,7 @@ export function NavIcon({ type }: { type: "overview" | "groups" | "activity" | "
   };
   return <span className="nav-mark"><Svg size={18}>{icons[type]}</Svg></span>;
 }
+
+export function SignOutIcon() {
+  return <Svg size={16}><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9" /></Svg>;
+}

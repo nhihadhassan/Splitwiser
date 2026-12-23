@@ -10,12 +10,13 @@ import { AddFriendModal } from "./AddFriendModal";
 import { CloudStatusBadge } from "./CloudStatusBadge";
 import { GroupModal } from "./GroupModal";
 import { InvitationModal } from "./InvitationModal";
-import { BrandMark, GroupBadge, NavIcon } from "./Icons";
+import { BrandMark, GroupBadge, NavIcon, SignOutIcon } from "./Icons";
 import { loadSocialUnreadSummary } from "../social";
 import { Modal } from "./Modal";
+import { MovedNotice } from "./MovedNotice";
 
 export function Layout() {
-  const { state, peopleById, currentPersonId, session, undo, getToken } = useStore();
+  const { state, peopleById, currentPersonId, session, undo, getToken, requestSignOut } = useStore();
   const { pathname } = useLocation();
   const [addingFriend, setAddingFriend] = useState(false);
   const [addingGroup, setAddingGroup] = useState(false);
@@ -43,8 +44,8 @@ export function Layout() {
   return (
     <>
       <header className="topbar">
-        <NavLink to="/" className="brand" aria-label="Splitwiser overview">
-          <BrandMark /> <span className="brand-name">SPLITWISER</span>
+        <NavLink to="/" className="brand" aria-label="FairShare overview">
+          <BrandMark /> <span className="brand-name">FAIRSHARE</span>
         </NavLink>
         <div className="spacer" />
         {showGlobalAddExpense && (
@@ -65,14 +66,23 @@ export function Layout() {
         <div className="user">
           <Avatar person={me} size={26} />
           <span className="user-name">{me?.name}</span>
-          {session.accountId !== "local-owner" && <UserButton />}
+          {session.accountId !== "local-owner" && (
+            // Clerk's own sign-out cannot ask about unsent changes, so ours replaces it.
+            <UserButton appearance={{ elements: { userButtonPopoverActionButton__signOut: { display: "none" }, userButtonPopoverActionButton__signOutAll: { display: "none" } } }}>
+              {requestSignOut && (
+                <UserButton.MenuItems>
+                  <UserButton.Action label="Sign out" labelIcon={<SignOutIcon />} onClick={requestSignOut} />
+                </UserButton.MenuItems>
+              )}
+            </UserButton>
+          )}
         </div>
       </header>
 
       <div className="layout">
         <nav className="nav">
           <NavLink to="/" className="side-brand">
-            <BrandMark /> SPLITWISER
+            <BrandMark /> FAIRSHARE
           </NavLink>
           <NavLink to="/" end className="nav-link">
             <NavIcon type="overview" /> Overview
@@ -137,6 +147,7 @@ export function Layout() {
             })}
         </nav>
 
+        <MovedNotice signedIn />
         <Outlet />
       </div>
 
