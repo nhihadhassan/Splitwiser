@@ -2765,6 +2765,18 @@ a {
   max-width: 680px;
 }
 
+.auth-legal {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0 0;
+  font-size: 14px;
+}
+
+.auth-legal a {
+  padding: 10px;
+  color: var(--color-text-secondary);
+}
+
 .auth-intro h1,
 .account-loading h1 {
   max-width: 640px;
