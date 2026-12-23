@@ -14,6 +14,7 @@ import { BrandMark, GroupBadge, NavIcon, SignOutIcon } from "./Icons";
 import { loadSocialUnreadSummary } from "../social";
 import { Modal } from "./Modal";
 import { MovedNotice } from "./MovedNotice";
+import { SiteFooter } from "./SiteFooter";
 
 export function Layout() {
   const { state, peopleById, currentPersonId, session, undo, getToken, requestSignOut } = useStore();
@@ -149,6 +150,7 @@ export function Layout() {
 
         <MovedNotice signedIn />
         <Outlet />
+        <SiteFooter />
       </div>
 
       <nav className="mobile-nav" aria-label="Primary navigation">

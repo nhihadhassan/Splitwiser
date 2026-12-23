@@ -5,6 +5,7 @@ import { clearOfflineAccount, lockOfflineAccount } from "./offline";
 import { StoreProvider, useStore } from "./store";
 import { Layout } from "./components/Layout";
 import { MovedNotice } from "./components/MovedNotice";
+import { SiteFooter } from "./components/SiteFooter";
 import { Dashboard } from "./pages/Dashboard";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { PRODUCT_ROUTE_PATHS, resolveRouteTitle, type RouteTitleContext } from "./routing";
@@ -79,22 +80,25 @@ function ProductRoutes() {
 
 function AuthShell({ joining = false }: { joining?: boolean }) {
   return (
-    <main className="auth-shell">
-      {/* An invitation is finished where it was opened; the notice follows once signed in. */}
-      {!joining && <MovedNotice signedIn={false} />}
-      <section className="auth-intro" aria-labelledby="auth-title">
-        <p className="eyebrow">Private shared ledger</p>
-        <h1 id="auth-title">{joining ? "You’re invited to FairShare." : "Settle the trip, keep the friendship."}</h1>
-        <p>{joining ? "Sign in or create your account. Your invitation securely connects it to the person your host selected, then you’ll see the shared trips you belong to." : "FairShare is invitation-only. Sign in with the account that received your invitation."}</p>
-        {joining && <p className="muted-copy">One account belongs to one person. The invitation expires after seven days.</p>}
-      </section>
-      <div>
-        {joining
-          ? <SignIn routing="path" path="/join" />
-          : <SignIn routing="hash" />}
-        <p className="auth-legal"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></p>
-      </div>
-    </main>
+    <div className="auth-page">
+      <main className="auth-shell">
+        {/* An invitation is finished where it was opened; the notice follows once signed in. */}
+        {!joining && <MovedNotice signedIn={false} />}
+        <section className="auth-intro" aria-labelledby="auth-title">
+          <p className="eyebrow">Private shared ledger</p>
+          <h1 id="auth-title">{joining ? "You’re invited to FairShare." : "Settle the trip, keep the friendship."}</h1>
+          <p>{joining ? "Sign in or create your account. Your invitation securely connects it to the person your host selected, then you’ll see the shared trips you belong to." : "FairShare is invitation-only. Sign in with the account that received your invitation."}</p>
+          {joining && <p className="muted-copy">One account belongs to one person. The invitation expires after seven days.</p>}
+        </section>
+        <div>
+          {joining
+            ? <SignIn routing="path" path="/join" />
+            : <SignIn routing="hash" />}
+          <p className="auth-legal"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></p>
+        </div>
+      </main>
+      <SiteFooter projects={!joining} />
+    </div>
   );
 }
 
