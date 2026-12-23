@@ -17,4 +17,17 @@ describe("private application metadata", () => {
     expect(robots).toContain("Disallow: /");
     expect(robots).not.toMatch(/sitemap/i);
   });
+
+  it("sends the baseline security headers on every route", async () => {
+    const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8")) as {
+      headers: { source: string; headers: { key: string; value: string }[] }[];
+    };
+    const rule = config.headers.find((item) => item.source === "/(.*)");
+    const headers = Object.fromEntries((rule?.headers ?? []).map(({ key, value }) => [key, value]));
+    expect(headers["Content-Security-Policy"]).toContain("frame-ancestors 'none'");
+    expect(headers["X-Content-Type-Options"]).toBe("nosniff");
+    expect(headers["X-Frame-Options"]).toBe("DENY");
+    expect(headers["Referrer-Policy"]).toBe("strict-origin-when-cross-origin");
+    expect(headers["Permissions-Policy"]).toContain("camera=()");
+  });
 });
