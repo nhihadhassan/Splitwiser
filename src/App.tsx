@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-
 import { clearOfflineAccount, lockOfflineAccount } from "./offline";
 import { StoreProvider, useStore } from "./store";
 import { Layout } from "./components/Layout";
+import { MovedNotice } from "./components/MovedNotice";
 import { Dashboard } from "./pages/Dashboard";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { PRODUCT_ROUTE_PATHS, resolveRouteTitle, type RouteTitleContext } from "./routing";
@@ -79,6 +80,8 @@ function ProductRoutes() {
 function AuthShell({ joining = false }: { joining?: boolean }) {
   return (
     <main className="auth-shell">
+      {/* An invitation is finished where it was opened; the notice follows once signed in. */}
+      {!joining && <MovedNotice signedIn={false} />}
       <section className="auth-intro" aria-labelledby="auth-title">
         <p className="eyebrow">Private shared ledger</p>
         <h1 id="auth-title">{joining ? "You’re invited to FairShare." : "Settle the trip, keep the friendship."}</h1>

@@ -2761,6 +2761,45 @@ a {
   gap: clamp(36px, 8vw, 120px);
 }
 
+.moved-notice {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 24px;
+  padding: 16px 20px;
+  border: 1px solid var(--color-border-emphasis);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  background: var(--color-bg-accent-subtle);
+}
+
+.moved-notice > div {
+  flex: 1 1 260px;
+}
+
+.moved-notice h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.moved-notice p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.moved-notice .btn {
+  min-height: 44px;
+}
+
+/* Keep the notice next to the sign-in form instead of stretching the rows apart. */
+.auth-shell:has(> .moved-notice) {
+  align-content: center;
+}
+
 .auth-intro {
   max-width: 680px;
 }
