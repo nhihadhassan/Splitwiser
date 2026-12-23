@@ -215,7 +215,9 @@ export async function applyMutationCommand(accountId: string, command: MutationC
     const stored = await resolveWorkspaceSession(accountId);
     if (stored.envelope.appliedMutationIds.includes(command.id)) return stored.envelope;
     const kind = kindOf(command);
-    if ((kind === "strict" || changesGroupStatus(stored.envelope.state, command.mutation)) && !isUpToDate(stored.envelope, command)) {
+    // Only the owner may edit a group, so only the owner may learn that its status differs.
+    const strict = kind === "strict" || (stored.session.role === "owner" && changesGroupStatus(stored.envelope.state, command.mutation));
+    if (strict && !isUpToDate(stored.envelope, command)) {
       throw new HttpError(409, "This item changed on another device. Refresh before trying again.", "stale");
     }
     authorizeMutation(stored.envelope, stored.session, command);

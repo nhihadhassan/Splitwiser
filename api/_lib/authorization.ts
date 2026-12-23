@@ -170,7 +170,7 @@ export function authorizeMutation(
   const stringGroupIds = new Set(financialGroupIds.filter((groupId): groupId is string => typeof groupId === "string"));
   for (const groupId of stringGroupIds) {
     const group = envelope.state.groups.find((item) => item.id === groupId);
-    if (!group || !group.memberIds.includes(session.personId)) throw new HttpError(403, "You are not a member of this group.", group ? "forbidden" : "gone");
+    if (!group || !group.memberIds.includes(session.personId)) throw new HttpError(403, "You are not a member of this group.", "forbidden");
     if (group.status === "closed") throw new HttpError(409, "This group is closed and read-only.", "closed");
   }
   if (financialGroupIds.includes(null)) {

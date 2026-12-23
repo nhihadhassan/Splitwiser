@@ -210,3 +210,32 @@ describe("refusal codes and unknown changes", () => {
     expect(() => applyFinancialMutation(seedState(), { type: "wipe" } as never, "me")).toThrow(/unknown/i);
   });
 });
+
+describe("groups the caller cannot see", () => {
+  const refusal = async (mutation: FinancialMutation, extra: Partial<MutationCommand> = {}) => {
+    const error = await applyMutationCommand(SAM, command(mutation, extra)).then(() => null, (reason: unknown) => reason);
+    const response = errorResponse(error);
+    return { status: response.status, body: await response.json() };
+  };
+
+  // Sam is not in the hidden group.
+  beforeEach(() => {
+    envelope().state.groups.push({ ...seedState().groups[0], id: "group-hidden", memberIds: ["me", "person-jules"] });
+  });
+
+  it("answers the same whether the group is open or closed", async () => {
+    const group = envelope().state.groups.find((item) => item.id === "group-hidden")!;
+    const old = { basedOnChangeId: "none", baseRevision: -1 };
+    const guessedOpen = await refusal({ type: "updateGroup", group: { ...group, status: "open" } }, old);
+    const guessedClosed = await refusal({ type: "updateGroup", group: { ...group, status: "closed", closedAt: 5 } }, old);
+    expect(guessedClosed).toEqual(guessedOpen);
+    expect(guessedClosed).toMatchObject({ status: 403, body: { code: "forbidden" } });
+  });
+
+  it("answers the same whether the group exists or not", async () => {
+    const into = (groupId: string) => refusal({ type: "addExpense", expense: { ...expense("expense-new"), groupId } });
+    const missing = await into("group-missing");
+    expect(missing).toEqual(await into("group-hidden"));
+    expect(missing).toMatchObject({ status: 403, body: { code: "forbidden" } });
+  });
+});
