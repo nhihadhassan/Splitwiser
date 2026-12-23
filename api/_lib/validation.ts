@@ -9,7 +9,7 @@ import { HttpError } from "./http.js";
 type Fields = Record<string, unknown>;
 
 function check(ok: boolean, field: string): void {
-  if (!ok) throw new HttpError(400, `Financial mutation is invalid: ${field}.`);
+  if (!ok) throw new HttpError(400, `Financial mutation is invalid: ${field}.`, "invalid");
 }
 
 function object(value: unknown, field: string): Fields {

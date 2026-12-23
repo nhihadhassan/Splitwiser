@@ -51,6 +51,38 @@
   color: var(--color-text-tertiary);
 }
 
+.held-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.held-change {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.cloud-status-dialog-content .held-change-note {
+  color: var(--color-text-tertiary);
+  font-size: 13px;
+}
+
+.held-change-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.held-change-actions .btn {
+  min-height: 44px;
+}
+
 @media (max-width: 680px) {
   .cloud-status-badge {
     min-height: 44px;

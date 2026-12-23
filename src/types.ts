@@ -57,6 +57,8 @@ export interface Group {
   homeCurrency?: CurrencyCode;
   /** Manual override for the destination icon; falls back to name-based detection. */
   icon?: DestinationMotif;
+  /** Id of the last change applied to this item. Written when the change is applied. */
+  lastChangeId?: string;
 }
 
 export interface ReceiptAttachment {
@@ -156,6 +158,8 @@ export interface Expense {
   originalAmountMinor?: number;
   fx?: FxSnapshot;
   receiptAllocation?: ReceiptAllocation;
+  /** Id of the last change applied to this item. Written when the change is applied. */
+  lastChangeId?: string;
 }
 
 export interface Settlement {
@@ -171,6 +175,8 @@ export interface Settlement {
   updatedAt?: number;
   updatedBy?: string;
   currency?: CurrencyCode;
+  /** Id of the last change applied to this item. Written when the change is applied. */
+  lastChangeId?: string;
 }
 
 export type FinancialActivityKind =
@@ -440,4 +446,13 @@ export interface MutationCommand {
   baseRevision: number;
   createdAt: number;
   mutation: FinancialMutation;
+  /** Edits and deletes: the item's lastChangeId when the edit was made, or "none". */
+  basedOnChangeId?: string;
+  /** Changes that need the latest ledger: ids this device had queued ahead of this one. */
+  after?: string[];
+  /** What the change was, for the person if it has to be held back. */
+  label?: string;
 }
+
+/** Why the server would not apply a change. */
+export type RefusalCode = "clash" | "stale" | "busy" | "closed" | "gone" | "forbidden" | "invalid";

@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Group, GroupType } from "../types";
+import { NO_CHANGE_ID } from "../domain";
 import { uid, useStore } from "../store";
 import { Modal } from "./Modal";
 import { Avatar } from "./Avatar";
@@ -36,6 +37,8 @@ export function GroupModal({ onClose, group }: { onClose: () => void; group?: Gr
   const [simplify, setSimplify] = useState(group?.simplifyDebts ?? true);
   const [startDate, setStartDate] = useState(group?.startDate ?? "");
   const [endDate, setEndDate] = useState(group?.endDate ?? "");
+  // The version these fields were filled from, even if a refresh arrives while this is open.
+  const [openedOn] = useState(group ? group.lastChangeId ?? NO_CHANGE_ID : undefined);
   const [error, setError] = useState("");
 
   function toggleMember(id: string) {
@@ -66,6 +69,7 @@ export function GroupModal({ onClose, group }: { onClose: () => void; group?: Gr
       endDate: type === "trip" ? endDate || undefined : undefined,
       createdBy: group?.createdBy,
       icon,
+      lastChangeId: openedOn,
     };
     try {
       dispatch(group ? { type: "updateGroup", group: record } : { type: "addGroup", group: record });

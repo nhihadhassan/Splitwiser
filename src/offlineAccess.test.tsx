@@ -33,8 +33,10 @@ let root: Root;
 let server: {
   revision: number;
   expenses: Expense[];
-  reject: { path?: string; status: number; error: string } | null;
+  reject: { path?: string; status: number; error: string; code?: string } | null;
   requests: Array<{ path: string; accountId: string; command?: MutationCommand }>;
+  /** A group someone else has closed. */
+  closed?: string;
 };
 let endSession: () => void;
 
@@ -43,7 +45,11 @@ function snapshot(accountId: string): AuthorizedSnapshot {
   return {
     revision: server.revision,
     updatedAt: "2026-12-22T00:00:00.000Z",
-    state: { ...state, expenses: [...state.expenses, ...server.expenses] },
+    state: {
+      ...state,
+      groups: state.groups.map((group) => group.id === server.closed ? { ...group, status: "closed" as const, closedAt: 9 } : group),
+      expenses: [...state.expenses, ...server.expenses],
+    },
     session: {
       accountId, personId: accountId === ALEX ? "me" : "person-sam", role: "owner", displayName: accountId,
       capabilities: { manageInvites: true, manageAllGroups: true, reconcile: true, moderateSocial: true },
@@ -67,6 +73,7 @@ const render = async () => {
 const click = async (label: string) => { await act(async () => browser.click(label)); await settle(); };
 const store = () => probe.store as Store;
 const saved = (accountId = ALEX) => browser.database.rows.get(accountId) as OfflineAccountRecord | undefined;
+const parkedRows = (accountId = ALEX) => (browser.database.rows.get(`parked:${accountId}`) as OfflineAccountRecord | undefined)?.parked ?? [];
 const mutations = () => server.requests.filter((request) => request.path === "/api/mutations");
 
 async function addExpense(id = "expense-offline") {
@@ -100,9 +107,9 @@ beforeEach(() => {
     const command = init.body ? JSON.parse(init.body as string) as MutationCommand : undefined;
     server.requests.push({ path, accountId, command });
     const { reject } = server;
-    if (reject && (!reject.path || reject.path === path)) return Response.json({ error: reject.error }, { status: reject.status });
+    if (reject && (!reject.path || reject.path === path)) return Response.json({ error: reject.error, code: reject.code }, { status: reject.status });
     if (command?.mutation.type === "addExpense") {
-      server.expenses.push(command.mutation.expense);
+      server.expenses.push({ ...command.mutation.expense, lastChangeId: command.id });
       server.revision += 1;
     }
     return Response.json(snapshot(accountId));
@@ -181,13 +188,14 @@ describe("rejected requests with unsent changes", () => {
     await addExpense();
     expect(browser.text()).toContain("LEDGER");
     expect(store().cloud).toMatchObject({ status: "conflict", pendingCount: 1 });
-    expect(store().cloud.error).toContain("You are not a member of this group.");
-    expect(saved()?.outbox).toHaveLength(1);
+    expect(store().cloud.parked).toMatchObject([{ reason: "You are not a member of this group.", code: "forbidden" }]);
+    expect(parkedRows()).toHaveLength(1);
 
-    await act(async () => store().cloud.useCloudVersion());
+    await act(async () => store().cloud.discardParked(store().cloud.parked[0].command.id));
     await settle();
     expect(store().cloud).toMatchObject({ status: "synced", pendingCount: 0 });
     expect(saved()?.outbox).toEqual([]);
+    expect(parkedRows()).toHaveLength(0);
   });
 
   it("keeps the queue when the session expires", async () => {
@@ -233,6 +241,152 @@ describe("account switching", () => {
     await settle();
     expect(server.requests.some((request) => request.accountId === SAM)).toBe(false);
     expect(saved(ALEX)?.outbox).toHaveLength(1);
+  });
+});
+
+describe("held changes", () => {
+  const trip = () => store().state.expenses.find((item) => item.id === seedState().expenses[0].id)!;
+  /** Alex edits offline; meanwhile someone else's version lands, so the server says clash. */
+  async function clash() {
+    signIn(ALEX);
+    await render();
+    browser.navigator.onLine = false;
+    await act(async () => store().dispatch({ type: "updateExpense", expense: { ...trip(), description: "Mine" } }));
+    await settle();
+    browser.navigator.onLine = true;
+    server.expenses = [];
+    server.reject = { path: "/api/mutations", status: 409, error: "Someone else changed this.", code: "clash" };
+    await act(async () => store().cloud.retry());
+    await settle();
+  }
+
+  it("shows theirs, and sends mine again as a new change only when chosen", async () => {
+    await clash();
+    expect(store().cloud).toMatchObject({ status: "conflict", pendingCount: 1, queuedCount: 0 });
+    expect(trip().description).not.toBe("Mine");
+    const [refused] = mutations();
+    server.reject = null;
+    await act(async () => store().cloud.retryParked(store().cloud.parked[0].command.id));
+    await settle();
+    const resent = mutations()[1].command!;
+    expect(resent.id).not.toBe(refused.command!.id);
+    expect(resent).toMatchObject({ basedOnChangeId: "none", mutation: { type: "updateExpense", expense: { description: "Mine" } } });
+    expect(store().cloud).toMatchObject({ pendingCount: 0, parked: [] });
+  });
+
+  it("drops mine when theirs is chosen", async () => {
+    await clash();
+    server.reject = null;
+    await act(async () => store().cloud.discardParked(store().cloud.parked[0].command.id));
+    await settle();
+    expect(store().cloud.pendingCount).toBe(0);
+    expect(mutations()).toHaveLength(1);
+  });
+
+  it("keeps them across a reload, lost access, account switching and the sign-out warning", async () => {
+    await clash();
+    server.reject = { status: 403, error: "This account does not have access to Splitwiser." };
+    await act(async () => store().cloud.refresh());
+    await settle();
+    expect(browser.text()).toContain("1 unsent change is still on this device");
+
+    server.reject = null;
+    endSession();
+    await render();
+    signIn(SAM);
+    await render();
+    expect(store().cloud.pendingCount).toBe(0);
+    endSession();
+    await render();
+    await act(async () => root.unmount());
+    root = createRoot(browser.root);
+    signIn(ALEX);
+    await render();
+    expect(store().cloud).toMatchObject({ status: "conflict", pendingCount: 1 });
+    await act(async () => store().requestSignOut!());
+    await settle();
+    expect(browser.text()).toContain("1 change has not been saved online yet");
+    await click("Delete and sign out");
+    await render();
+    expect(parkedRows()).toEqual([]);
+  });
+
+  it("never reopens a closed trip by retrying an older group edit", async () => {
+    signIn(ALEX);
+    await render();
+    browser.navigator.onLine = false;
+    const group = store().state.groups.find((item) => item.id === "group-coast")!;
+    await act(async () => store().dispatch({ type: "updateGroup", group: { ...group, name: "Renamed" } }));
+    await settle();
+    browser.navigator.onLine = true;
+    server.closed = "group-coast";
+    server.reject = { path: "/api/mutations", status: 409, error: "Someone else changed this.", code: "clash" };
+    await act(async () => store().cloud.retry());
+    await settle();
+    server.reject = null;
+    await act(async () => store().cloud.retryParked(store().cloud.parked[0].command.id));
+    await settle();
+    expect(mutations()[1].command).toMatchObject({ mutation: { type: "updateGroup", group: { name: "Renamed", status: "closed" } } });
+  });
+
+  it("offers to add back a cost someone removed", async () => {
+    signIn(ALEX);
+    server.expenses = [{ ...seedState().expenses[0], id: "expense-removed" }];
+    await render();
+    browser.navigator.onLine = false;
+    const item = store().state.expenses.find((expense) => expense.id === "expense-removed")!;
+    await act(async () => store().dispatch({ type: "updateExpense", expense: { ...item, description: "Still mine" } }));
+    await settle();
+    browser.navigator.onLine = true;
+    server.expenses = [];
+    server.reject = { path: "/api/mutations", status: 404, error: "This was removed on another device.", code: "gone" };
+    await act(async () => store().cloud.retry());
+    await settle();
+    server.reject = null;
+    await act(async () => store().cloud.retryParked(store().cloud.parked[0].command.id));
+    await settle();
+    expect(mutations()[1].command).toMatchObject({ mutation: { type: "addExpense", expense: { id: "expense-removed", description: "Still mine" } } });
+  });
+});
+
+describe("another window of the same account", () => {
+  it("leaves the first window's unsent cost alone, then sends it once", async () => {
+    await queueOfflineExpense();
+    const first = root;
+    const second = createRoot(browser.root.ownerDocument.createElement("div"));
+    browser.navigator.onLine = false;
+    root = second;
+    await render();
+    expect(saved()?.outbox).toHaveLength(1);
+    expect(store().cloud.pendingCount).toBe(1);
+    browser.navigator.onLine = true;
+    await act(async () => store().cloud.refresh());
+    await settle();
+    await act(async () => store().cloud.retry());
+    await settle();
+    expect(server.expenses.map((expense) => expense.id)).toEqual(["expense-offline"]);
+    expect(saved()?.outbox).toEqual([]);
+    await act(async () => second.unmount());
+    root = first;
+    expect(saved()?.outbox).toEqual([]);
+  });
+});
+
+describe("undo", () => {
+  it("removes a queued cost, and deletes one already saved", async () => {
+    await queueOfflineExpense();
+    await act(async () => store().undo!.run());
+    await settle();
+    expect(saved()?.outbox).toEqual([]);
+    expect(store().state.expenses.some((item) => item.id === "expense-offline")).toBe(false);
+
+    await act(async () => store().cloud.refresh());
+    await settle();
+    await addExpense("expense-sent");
+    await act(async () => store().undo!.run());
+    await settle();
+    expect(mutations().map((request) => request.command!.mutation.type)).toEqual(["addExpense", "deleteExpense"]);
+    expect(mutations()[1].command!.basedOnChangeId).toBe(mutations()[0].command!.id);
   });
 });
 

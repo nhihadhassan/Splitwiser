@@ -4,6 +4,8 @@ import type {
   FinancialActivityEvent,
   FinancialMutation,
   Group,
+  MutationCommand,
+  Settlement,
 } from "./types.js";
 import {
   removeExpenseFromReconciliation,
@@ -15,6 +17,71 @@ import { buildLedger, rawDebts, simplifyDebts } from "./utils/balances.js";
 import { isValidCalendarDate } from "./utils/dates.js";
 
 const ACTIVITY_LIMIT = 1_000;
+
+/** An item saved before change ids existed. */
+export const NO_CHANGE_ID = "none";
+
+/**
+ * add: new items, so two never collide. item: checked against the one item it
+ * changes. strict: needs the latest ledger, and is never moved onto a newer one.
+ */
+export type MutationKind = "add" | "item" | "strict";
+
+export const MUTATION_KINDS: Record<FinancialMutation["type"], MutationKind> = {
+  addExpense: "add",
+  addSettlement: "add",
+  addPerson: "add",
+  addGroup: "add",
+  updateExpense: "item",
+  updateGroup: "item",
+  deleteExpense: "item",
+  deleteSettlement: "item",
+  // Removes every cost in the group, including ones the person has not seen.
+  deleteGroup: "strict",
+  setTripStatus: "strict",
+  // These replace the reconciliation records as a whole.
+  updateReconciliation: "strict",
+  updateLinkedExpense: "strict",
+};
+
+/** An edit built without the change it started from is as strict as before. */
+export function kindOf(command: Pick<MutationCommand, "mutation" | "basedOnChangeId">): MutationKind {
+  const kind = MUTATION_KINDS[command.mutation.type];
+  return kind === "item" && command.basedOnChangeId === undefined ? "strict" : kind;
+}
+
+type ItemRef = { collection: "expenses" | "groups" | "settlements"; id: string };
+
+/** The existing item a change edits or removes. */
+export function targetOf(mutation: FinancialMutation): ItemRef | null {
+  switch (mutation.type) {
+    case "updateExpense":
+    case "updateLinkedExpense": return { collection: "expenses", id: mutation.expense.id };
+    case "deleteExpense": return { collection: "expenses", id: mutation.expenseId };
+    case "updateGroup": return { collection: "groups", id: mutation.group.id };
+    case "deleteSettlement": return { collection: "settlements", id: mutation.settlementId };
+    default: return null;
+  }
+}
+
+export function itemFor(state: AppState, mutation: FinancialMutation): Expense | Group | Settlement | undefined {
+  const target = targetOf(mutation);
+  if (!target) return undefined;
+  return (state[target.collection] as Array<Expense | Group | Settlement>).find((item) => item.id === target.id);
+}
+
+/** The change id an edit of this item would be built on. Undefined when the item is gone. */
+export function changeIdOf(state: AppState, mutation: FinancialMutation): string | undefined {
+  const item = itemFor(state, mutation);
+  return item ? item.lastChangeId ?? NO_CHANGE_ID : undefined;
+}
+
+/** Only the applied change may set lastChangeId; a value in the payload is ignored. */
+function stamped<T extends { lastChangeId?: string }>(item: T, changeId: string | undefined, previous?: { lastChangeId?: string }): T {
+  const { lastChangeId: _ignored, ...rest } = item;
+  const id = changeId ?? previous?.lastChangeId;
+  return (id ? { ...rest, lastChangeId: id } : rest) as T;
+}
 
 export function isBalancedExpense(expense: Expense): boolean {
   if (!Number.isInteger(expense.amount) || expense.amount <= 0) return false;
@@ -106,6 +173,7 @@ export function applyFinancialMutation(
   mutation: FinancialMutation,
   actorPersonId: string,
   now = Date.now(),
+  changeId?: string,
 ): AppState {
   let next: AppState;
   switch (mutation.type) {
@@ -116,7 +184,7 @@ export function applyFinancialMutation(
     case "addGroup":
       if (state.groups.some((group) => group.id === mutation.group.id)) return state;
       validateGroupReferences(state, mutation.group);
-      next = { ...state, groups: [...state.groups, { ...mutation.group, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? state.defaultCurrency), createdBy: actorPersonId }] };
+      next = { ...state, groups: [...state.groups, stamped({ ...mutation.group, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? state.defaultCurrency), createdBy: actorPersonId }, changeId)] };
       break;
     case "updateGroup": {
       const previous = state.groups.find((group) => group.id === mutation.group.id);
@@ -130,7 +198,7 @@ export function applyFinancialMutation(
       );
       if (removedMemberHasHistory) throw new Error("Members with expense or payment history cannot be removed from the group.");
       const hasFinancialHistory = state.expenses.some((expense) => expense.groupId === previous.id) || state.settlements.some((settlement) => settlement.groupId === previous.id);
-      const group = { ...mutation.group, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? previous.homeCurrency ?? state.defaultCurrency), createdAt: previous.createdAt, createdBy: previous.createdBy };
+      const group = stamped({ ...mutation.group, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? previous.homeCurrency ?? state.defaultCurrency), createdAt: previous.createdAt, createdBy: previous.createdBy }, changeId, previous);
       if (hasFinancialHistory && group.homeCurrency !== normalizedCurrency(previous.homeCurrency ?? state.defaultCurrency)) throw new Error("A group's home currency locks after its first expense or settlement.");
       next = { ...state, groups: state.groups.map((item) => item.id === group.id ? group : item) };
       break;
@@ -157,7 +225,7 @@ export function applyFinancialMutation(
       const groupCurrency = mutation.expense.groupId ? state.groups.find((group) => group.id === mutation.expense.groupId)?.homeCurrency : state.defaultCurrency;
       const homeCurrency = normalizedCurrency(mutation.expense.homeCurrency ?? groupCurrency);
       const originalCurrency = normalizedCurrency(mutation.expense.originalCurrency ?? homeCurrency);
-      const expense = { ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor: mutation.expense.originalAmountMinor ?? mutation.expense.amount, fx: mutation.expense.fx ?? identityFx(originalCurrency, mutation.expense.date), createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now };
+      const expense = stamped({ ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor: mutation.expense.originalAmountMinor ?? mutation.expense.amount, fx: mutation.expense.fx ?? identityFx(originalCurrency, mutation.expense.date), createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }, changeId);
       next = {
         ...state,
         expenses: [...state.expenses, expense],
@@ -171,10 +239,11 @@ export function applyFinancialMutation(
       const previous = state.expenses.find((expense) => expense.id === mutation.expense.id);
       if (!previous) throw new Error("Expense not found.");
       const expense = { ...mutation.expense, homeCurrency: mutation.expense.homeCurrency ?? previous.homeCurrency ?? normalizedCurrency(state.defaultCurrency), originalCurrency: mutation.expense.originalCurrency ?? previous.originalCurrency ?? normalizedCurrency(state.defaultCurrency), originalAmountMinor: mutation.expense.originalAmountMinor ?? previous.originalAmountMinor ?? mutation.expense.amount, fx: mutation.expense.fx ?? previous.fx ?? identityFx(normalizedCurrency(mutation.expense.originalCurrency ?? previous.originalCurrency), mutation.expense.date), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now };
+      const saved = stamped(expense, changeId, previous);
       next = {
         ...state,
-        expenses: state.expenses.map((item) => item.id === expense.id ? expense : item),
-        reconciliation: syncExpenseToReconciliation(state.reconciliation, expense, state.expenses),
+        expenses: state.expenses.map((item) => item.id === saved.id ? saved : item),
+        reconciliation: syncExpenseToReconciliation(state.reconciliation, saved, state.expenses),
       };
       break;
     }
@@ -183,7 +252,7 @@ export function applyFinancialMutation(
       validateExpenseReferences(state, mutation.expense);
       const previous = state.expenses.find((expense) => expense.id === mutation.expense.id);
       if (!previous) throw new Error("Expense not found.");
-      const expense = { ...mutation.expense, createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now };
+      const expense = stamped({ ...mutation.expense, createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now }, changeId, previous);
       next = {
         ...state,
         expenses: state.expenses.map((item) => item.id === expense.id ? expense : item),
@@ -207,7 +276,7 @@ export function applyFinancialMutation(
       const homeCurrency = normalizedCurrency(group?.homeCurrency ?? state.defaultCurrency);
       const currency = normalizedCurrency(mutation.settlement.currency ?? homeCurrency);
       if (group && currency !== homeCurrency) throw new Error("Payment currency must match the group's home currency.");
-      next = { ...state, settlements: [...state.settlements, { ...mutation.settlement, currency, createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }] };
+      next = { ...state, settlements: [...state.settlements, stamped({ ...mutation.settlement, currency, createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }, changeId)] };
       break;
     }
     case "deleteSettlement":
@@ -234,7 +303,7 @@ export function applyFinancialMutation(
       } : undefined;
       next = {
         ...state,
-        groups: state.groups.map((item) => item.id === group.id ? { ...item, status: mutation.status, closedAt: mutation.status === "closed" ? now : undefined } : item),
+        groups: state.groups.map((item) => item.id === group.id ? stamped({ ...item, status: mutation.status, closedAt: mutation.status === "closed" ? now : undefined }, changeId, item) : item),
         reconciliation: nextWorkspace ? { ...state.reconciliation, workspace: nextWorkspace } : state.reconciliation,
       };
       break;
@@ -242,6 +311,10 @@ export function applyFinancialMutation(
     case "updateReconciliation":
       next = { ...state, reconciliation: mutation.reconciliation };
       break;
+    default: {
+      const unknown: never = mutation;
+      throw new Error(`Unknown change type: ${(unknown as { type?: unknown }).type}.`);
+    }
   }
   return appendActivity(next, eventFor(mutation, actorPersonId, now));
 }

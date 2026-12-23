@@ -27,15 +27,21 @@ import {
   tokenProviderFor,
   type TokenProvider,
 } from "./cloud";
-import { applyFinancialMutation } from "./domain";
+import { applyFinancialMutation, changeIdOf, itemFor, targetOf } from "./domain";
 import {
+  applyQueueChange,
   cachedSessionFor,
-  cancelQueuedExpenseCreate,
+  createCommand,
+  familyOf,
+  flushQueue,
   loadOfflineAccount,
   lockOfflineAccount,
-  rebaseOfflineOutbox,
   replayOfflineOutbox,
   saveOfflineAccount,
+  updateOfflineQueue,
+  type OfflineQueue,
+  type ParkedChange,
+  type QueueChange,
 } from "./offline";
 import { ensureReconciliationWorkspace, removeExpenseFromReconciliation, syncExpenseToReconciliation } from "./reconciliation";
 import { seedState } from "./seed";
@@ -179,17 +185,25 @@ function emptyState(): AppState {
   return normalizeState(seedState());
 }
 
+const EMPTY_QUEUE: OfflineQueue = { outbox: [], parked: [], attempted: [] };
+
 export type CloudStatus = "local" | "offline" | "connecting" | "saving" | "synced" | "error" | "conflict";
 
 interface CloudControls {
   status: CloudStatus;
   error: string | null;
   lastSavedAt: string | null;
+  /** Everything not saved online, including held changes. */
   pendingCount: number;
+  /** Changes waiting to be sent. */
+  queuedCount: number;
+  /** Changes that could not be applied and need a decision. */
+  parked: ParkedChange[];
   retry: () => Promise<void>;
   refresh: () => Promise<void>;
-  useCloudVersion: () => Promise<void>;
-  keepLocalVersion: () => Promise<void>;
+  /** Makes a held change, and what was built on it, again on the current ledger. */
+  retryParked: (id: string) => Promise<void>;
+  discardParked: (id: string) => Promise<void>;
 }
 
 interface StoreValue {
@@ -253,30 +267,69 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
   );
   const [state, rawDispatch] = useReducer(reducer, undefined, emptyState);
   const [session, setSession] = useState<SessionProfile | null>(localOnly ? LOCAL_SESSION : null);
-  const [outbox, setOutbox] = useState<MutationCommand[]>([]);
+  const [queue, setQueue] = useState<OfflineQueue>(EMPTY_QUEUE);
   const [bootstrapped, setBootstrapped] = useState(localOnly);
   const [cloudStatus, setCloudStatus] = useState<CloudStatus>(localOnly ? "local" : "connecting");
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [undoTarget, setUndoTarget] = useState<{ expenseId: string; commandId: string; description: string } | null>(null);
   const stateRef = useRef(state);
-  const outboxRef = useRef(outbox);
+  const queueRef = useRef(queue);
+  /** New commands storage has not confirmed yet. */
+  const unsaved = useRef(new Map<string, MutationCommand>());
+  const commits = useRef(0);
   const sessionRef = useRef(session);
   const cloudRevision = useRef(0);
   const flushing = useRef(false);
   const refreshAfterFlush = useRef(false);
-  const attemptedCommandId = useRef<string | null>(null);
   const connection = useRef<AbortController | null>(null);
   const pulling = useRef<AbortSignal | null>(null);
   const undoTimer = useRef<number | null>(null);
 
   useEffect(() => { stateRef.current = state; }, [state]);
-  useEffect(() => { outboxRef.current = outbox; }, [outbox]);
   useEffect(() => { sessionRef.current = session; }, [session]);
 
-  const adoptSnapshot = useCallback((snapshot: Awaited<ReturnType<typeof loadAuthorizedState>>, pending: MutationCommand[] = []) => {
-    const normalized = normalizeState(snapshot.state);
-    const hydrated = replayOfflineOutbox(normalized, pending, snapshot.session.personId);
+  const setMemory = useCallback((next: OfflineQueue) => {
+    queueRef.current = next;
+    setQueue(next);
+  }, []);
+
+  // Memory changes at once; storage merges the same change with what other windows wrote.
+  const commitQueue = useCallback(async (change: QueueChange) => {
+    const optimistic = applyQueueChange(queueRef.current, change);
+    setMemory(optimistic.queue);
+    const requeued = change.requeue?.commands ?? [];
+    for (const command of [...change.add ?? [], ...requeued]) unsaved.current.set(command.id, command);
+    for (const id of [...change.remove ?? [], ...optimistic.removed]) unsaved.current.delete(id);
+    const add = [...unsaved.current.values()].filter((command) => !requeued.includes(command));
+    commits.current += 1;
+    try {
+      const result = await updateOfflineQueue(accountId, { ...change, add }, cloudRevision.current);
+      for (const command of [...add, ...requeued]) unsaved.current.delete(command.id);
+      commits.current -= 1;
+      if (!commits.current) {
+        const memory = queueRef.current;
+        const known = new Set([...memory.outbox, ...memory.parked.map((entry) => entry.command)].map((command) => command.id));
+        const foreign = result.queue.outbox.filter((command) => !known.has(command.id));
+        // Show what another window queued before anything here is built on top of it.
+        if (foreign.length && sessionRef.current) {
+          stateRef.current = replayOfflineOutbox(stateRef.current, foreign, sessionRef.current.personId);
+          rawDispatch({ type: "hydrate", state: stateRef.current });
+        }
+        setMemory(result.queue);
+      }
+      return result;
+    } catch {
+      // Storage is unavailable: carry on from memory and try again with the next change.
+      commits.current -= 1;
+      return optimistic;
+    }
+  }, [accountId, setMemory]);
+
+  const adoptSnapshot = useCallback((snapshot: Awaited<ReturnType<typeof loadAuthorizedState>>) => {
+    if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403, true);
+    const pending = queueRef.current.outbox;
+    const hydrated = replayOfflineOutbox(normalizeState(snapshot.state), pending, snapshot.session.personId);
     cloudRevision.current = snapshot.revision;
     sessionRef.current = snapshot.session;
     setSession(snapshot.session);
@@ -285,7 +338,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
     setLastSavedAt(snapshot.updatedAt);
     setCloudError(null);
     setCloudStatus(pending.length ? "saving" : "synced");
-  }, []);
+  }, [accountId]);
 
   const handleCloudError = useCallback((error: unknown) => {
     const accessDenied = error instanceof CloudSyncError && error.accessDenied;
@@ -294,39 +347,18 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
       // mean an expired session or a sign-in configuration mistake.
       sessionRef.current = null;
       setSession(null);
-      void lockOfflineAccount(accountId, { revision: cloudRevision.current, outbox: outboxRef.current }).catch(() => undefined);
+      void commitQueue({});
+      void lockOfflineAccount(accountId).catch(() => undefined);
     }
     setCloudError(error instanceof Error ? error.message : "Could not reach your private ledger.");
-    setCloudStatus(error instanceof CloudSyncError && error.status === 409 && !accessDenied ? "conflict" : navigator.onLine ? "error" : "offline");
-  }, [accountId]);
+    setCloudStatus(navigator.onLine ? "error" : "offline");
+  }, [accountId, commitQueue]);
 
-  // A 403 for one change can mean lost access or only that this change is not
-  // allowed. Ask for the ledger again to tell them apart before hiding it.
-  const handleRefusedChange = useCallback(async (refusal: CloudSyncError, provider: TokenProvider, signal: AbortSignal) => {
-    try {
-      const snapshot = await loadAuthorizedState(provider, signal);
-      if (signal.aborted) return;
-      if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403, true);
-      const visibleState = normalizeState(snapshot.state);
-      sessionRef.current = snapshot.session;
-      setSession(snapshot.session);
-      stateRef.current = visibleState;
-      rawDispatch({ type: "hydrate", state: visibleState });
-      setCloudError(`${refusal.message} Your unsent changes are still on this device. Choose which version to keep.`);
-      setCloudStatus("conflict");
-    } catch (error) {
-      if (signal.aborted) return;
-      handleCloudError(error instanceof CloudSyncError && error.accessDenied
-        ? error
-        : new CloudSyncError(refusal.message, refusal.status, true));
-    }
-  }, [accountId, handleCloudError]);
-
-  const pullFromCloud = useCallback(async (background = false, discardOutbox = false) => {
+  const pullFromCloud = useCallback(async (background = false) => {
     const signal = connection.current?.signal;
     if (localOnly || !getToken || !signal || signal.aborted || pulling.current === signal || flushing.current) return;
     if (!navigator.onLine) {
-      setCloudStatus((status) => status === "conflict" ? status : "offline");
+      setCloudStatus("offline");
       return;
     }
     const startingRevision = cloudRevision.current;
@@ -338,47 +370,16 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
     try {
       const snapshot = await loadAuthorizedState(getToken, signal);
       if (signal.aborted || flushing.current || cloudRevision.current !== startingRevision) return;
-      if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403, true);
-      if (discardOutbox) {
-        adoptSnapshot(snapshot);
-        outboxRef.current = [];
-        attemptedCommandId.current = null;
-        setOutbox([]);
-        return;
-      }
-      const pending = outboxRef.current;
-      if (pending.length) {
-        if (snapshot.revision !== cloudRevision.current) {
-          const previousSession = sessionRef.current;
-          const visibleGroups = new Set(snapshot.state.groups.map((group) => group.id));
-          if (!previousSession || previousSession.personId !== snapshot.session.personId
-            || previousSession.role !== snapshot.session.role
-            || (snapshot.session.role === "member" && stateRef.current.groups.some((group) => !visibleGroups.has(group.id)))) {
-            const visibleState = normalizeState(snapshot.state);
-            stateRef.current = visibleState;
-            rawDispatch({ type: "hydrate", state: visibleState });
-          }
-          sessionRef.current = snapshot.session;
-          setSession(snapshot.session);
-          setCloudError("This ledger changed on another device while you had offline edits. Choose which version to keep.");
-          setCloudStatus("conflict");
-        } else {
-          try {
-            adoptSnapshot(snapshot, pending);
-          } catch (error) {
-            throw new CloudSyncError(error instanceof Error ? error.message : "Could not reapply the offline changes.", 409);
-          }
-        }
-        return;
-      }
-      if (background && sessionRef.current && snapshot.revision === cloudRevision.current) return;
+      await commitQueue({});
+      if (signal.aborted || flushing.current || cloudRevision.current !== startingRevision) return;
+      if (background && sessionRef.current && !queueRef.current.outbox.length && snapshot.revision === cloudRevision.current) return;
       adoptSnapshot(snapshot);
     } catch (error) {
       if (!signal.aborted) handleCloudError(error);
     } finally {
       if (pulling.current === signal) pulling.current = null;
     }
-  }, [accountId, adoptSnapshot, getToken, handleCloudError, localOnly]);
+  }, [adoptSnapshot, commitQueue, getToken, handleCloudError, localOnly]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -390,8 +391,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
         if (controller.signal.aborted) return;
         if (cached) {
           cloudRevision.current = cached.revision;
-          outboxRef.current = cached.outbox;
-          setOutbox(cached.outbox);
+          setMemory({ outbox: cached.outbox, parked: cached.parked ?? [], attempted: cached.attempted ?? [] });
           if (cached.state) {
             const cachedState = normalizeState(cached.state);
             stateRef.current = cachedState;
@@ -411,23 +411,25 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
       await pullFromCloud();
     })();
     return () => controller.abort();
-  }, [accountId, localOnly, pullFromCloud]);
+  }, [accountId, localOnly, pullFromCloud, setMemory]);
 
   useEffect(() => {
     if (localOnly || !bootstrapped) return;
     const refreshIfIdle = () => {
-      if (document.visibilityState !== "visible" || cloudStatus !== "synced" || outboxRef.current.length) return;
-      void pullFromCloud(true);
+      if (document.visibilityState !== "visible" || flushing.current) return;
+      // Another window may have added, sent or held changes meanwhile.
+      void commitQueue({}).then(() => {
+        if (cloudStatus === "synced" && !queueRef.current.outbox.length) void pullFromCloud(true);
+      });
     };
     const reconnect = () => {
-      if (cloudStatus === "conflict") return;
       if (flushing.current) {
         refreshAfterFlush.current = true;
         return;
       }
       void pullFromCloud();
     };
-    const goOffline = () => setCloudStatus((status) => status === "conflict" ? status : "offline");
+    const goOffline = () => setCloudStatus("offline");
     window.addEventListener("focus", refreshIfIdle);
     window.addEventListener("online", reconnect);
     window.addEventListener("offline", goOffline);
@@ -438,13 +440,13 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
       window.removeEventListener("offline", goOffline);
       document.removeEventListener("visibilitychange", refreshIfIdle);
     };
-  }, [bootstrapped, cloudStatus, localOnly, pullFromCloud]);
+  }, [bootstrapped, cloudStatus, commitQueue, localOnly, pullFromCloud]);
 
   useEffect(() => {
     // The ref clears as soon as access is rejected, before this render's session does.
     if (localOnly || !bootstrapped || !session || !sessionRef.current) return;
-    void saveOfflineAccount({ accountId, revision: cloudRevision.current, state, outbox, session, updatedAt: Date.now() }).catch(() => undefined);
-  }, [accountId, bootstrapped, localOnly, outbox, session, state]);
+    void saveOfflineAccount({ accountId, revision: cloudRevision.current, state, session, updatedAt: Date.now() }).catch(() => undefined);
+  }, [accountId, bootstrapped, localOnly, queue, session, state]);
 
   const flushOutbox = useCallback(async () => {
     const signal = connection.current?.signal;
@@ -452,69 +454,61 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
       localOnly,
       hasTokenProvider: Boolean(getToken),
       isFlushing: flushing.current,
-      pendingCount: outboxRef.current.length,
+      pendingCount: queueRef.current.outbox.length,
       hasSession: Boolean(sessionRef.current),
     }) || !getToken || !signal || signal.aborted || !navigator.onLine) return;
     flushing.current = true;
-    let needsChoice = false;
     setCloudStatus("saving");
     setCloudError(null);
     try {
-      while (!signal.aborted && navigator.onLine && outboxRef.current.length) {
-        const command = outboxRef.current[0];
-        attemptedCommandId.current = command.id;
-        const snapshot = await sendMutation(getToken, command, signal);
-        if (signal.aborted) return;
-        if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403, true);
-        const pending = outboxRef.current.filter((item) => item.id !== command.id);
-        adoptSnapshot(snapshot, pending);
-        attemptedCommandId.current = null;
-        outboxRef.current = pending;
-        setOutbox(pending);
-      }
-      if (!signal.aborted) setCloudStatus(navigator.onLine ? "synced" : "offline");
+      await flushQueue({
+        aborted: () => signal.aborted,
+        online: () => navigator.onLine,
+        pending: () => queueRef.current.outbox.length,
+        revision: () => cloudRevision.current,
+        setRevision: (revision) => { cloudRevision.current = revision; },
+        commit: commitQueue,
+        send: (command) => sendMutation(getToken, command, signal),
+        load: () => loadAuthorizedState(getToken, signal),
+        adopt: adoptSnapshot,
+      });
+      if (!signal.aborted) setCloudStatus(!navigator.onLine ? "offline" : queueRef.current.outbox.length ? "saving" : "synced");
     } catch (error) {
-      const refusedChange = error instanceof CloudSyncError && error.status === 403 && !error.accessDenied;
-      needsChoice = refusedChange || (error instanceof CloudSyncError && error.status === 409);
-      if (signal.aborted) return;
-      if (refusedChange) await handleRefusedChange(error, getToken, signal);
-      else handleCloudError(error);
+      if (!signal.aborted) handleCloudError(error);
     } finally {
       flushing.current = false;
       if (refreshAfterFlush.current) {
         refreshAfterFlush.current = false;
-        if (!signal.aborted && !needsChoice) void pullFromCloud();
+        if (!signal.aborted) void pullFromCloud();
       }
     }
-  }, [accountId, adoptSnapshot, getToken, handleCloudError, handleRefusedChange, localOnly, pullFromCloud]);
+  }, [adoptSnapshot, commitQueue, getToken, handleCloudError, localOnly, pullFromCloud]);
 
   const autoFlushEnabled = shouldAutoFlushCloudQueue(cloudStatus);
 
-  // The online snapshot must confirm the queue's base revision before sending.
+  // The online snapshot must load before anything is sent.
   useEffect(() => {
     if (!autoFlushEnabled) return;
     void flushOutbox();
-  }, [autoFlushEnabled, flushOutbox, outbox.length]);
+  }, [autoFlushEnabled, flushOutbox, queue.outbox.length]);
+
+  // Changes picked up from another window while idle still need sending.
+  useEffect(() => {
+    if (cloudStatus === "synced" && queue.outbox.length) setCloudStatus(navigator.onLine ? "saving" : "offline");
+  }, [cloudStatus, queue.outbox.length]);
 
   const enqueueMutation = useCallback((action: FinancialMutation, offerUndo = false) => {
     const activeSession = sessionRef.current;
     if (!activeSession) return;
+    const command = createCommand(stateRef.current, queueRef.current.outbox, cloudRevision.current, action);
     // Apply against the state from the current rendered interaction, then
     // advance the synchronous ref used by offline and undo bookkeeping. A
     // domain error thrown during reducer rendering would unmount the app.
-    const nextState = applyFinancialMutation(stateRef.current, action, activeSession.personId);
+    const nextState = applyFinancialMutation(stateRef.current, command.mutation, activeSession.personId, command.createdAt, command.id);
     stateRef.current = nextState;
-    const command: MutationCommand = {
-      id: crypto.randomUUID(),
-      baseRevision: cloudRevision.current + outboxRef.current.length,
-      createdAt: Date.now(),
-      mutation: action,
-    };
     rawDispatch({ type: "hydrate", state: nextState });
     if (!localOnly) {
-      const pending = [...outboxRef.current, command];
-      outboxRef.current = pending;
-      setOutbox(pending);
+      void commitQueue({ add: [command] });
       setCloudStatus((status) => status === "synced" ? (navigator.onLine ? "saving" : "offline") : status);
     }
     if (offerUndo && action.type === "addExpense") {
@@ -522,7 +516,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
       setUndoTarget({ expenseId: action.expense.id, commandId: command.id, description: action.expense.description });
       undoTimer.current = window.setTimeout(() => setUndoTarget(null), 8_000);
     }
-  }, [localOnly]);
+  }, [commitQueue, localOnly]);
 
   const dispatch = useCallback((action: Action) => {
     if (!isMutationAction(action)) {
@@ -532,60 +526,80 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
     enqueueMutation(action, action.type === "addExpense");
   }, [enqueueMutation]);
 
-  const undoLastExpense = useCallback(() => {
+  const undoLastExpense = useCallback(async () => {
     if (!undoTarget) return;
     if (undoTimer.current) window.clearTimeout(undoTimer.current);
-    const pendingIndex = outboxRef.current.findIndex((command) => command.id === undoTarget.commandId);
-    if (pendingIndex >= 0 && attemptedCommandId.current !== undoTarget.commandId) {
-      const cancelled = cancelQueuedExpenseCreate(outboxRef.current, undoTarget.commandId);
-      const pending = cancelled.commands;
-      outboxRef.current = pending;
-      setOutbox(pending);
-      const removed = reducer(stateRef.current, { type: "deleteExpense", expenseId: undoTarget.expenseId });
+    setUndoTarget(null);
+    // Storage says whether any window has started sending it.
+    const removed = localOnly ? [] : (await commitQueue({ undo: undoTarget.commandId })).removed;
+    if (removed.includes(undoTarget.commandId)) {
+      const without = reducer(stateRef.current, { type: "deleteExpense", expenseId: undoTarget.expenseId });
       const nextState = {
-        ...removed,
-        financialActivity: removed.financialActivity?.filter((event) => event.entityId !== undoTarget.expenseId),
+        ...without,
+        financialActivity: without.financialActivity?.filter((event) => event.entityId !== undoTarget.expenseId),
       };
       stateRef.current = nextState;
       rawDispatch({ type: "hydrate", state: nextState });
-      if (!pending.length) {
+      if (!queueRef.current.outbox.length) {
         setCloudStatus((status) => status === "saving" ? (navigator.onLine ? "synced" : "offline") : status);
       }
     } else {
       enqueueMutation({ type: "deleteExpense", expenseId: undoTarget.expenseId });
     }
-    setUndoTarget(null);
-  }, [enqueueMutation, undoTarget]);
+  }, [commitQueue, enqueueMutation, localOnly, undoTarget]);
 
   const retryCloud = useCallback(async () => {
-    if (sessionRef.current && outboxRef.current.length && cloudStatus !== "offline") await flushOutbox();
+    if (sessionRef.current && queueRef.current.outbox.length && cloudStatus !== "offline") await flushOutbox();
     else await pullFromCloud();
   }, [cloudStatus, flushOutbox, pullFromCloud]);
 
-  const useCloudVersion = useCallback(async () => {
-    await pullFromCloud(false, true);
-  }, [pullFromCloud]);
-
-  const keepLocalVersion = useCallback(async () => {
-    const signal = connection.current?.signal;
-    if (!getToken || !sessionRef.current || !signal || signal.aborted || !navigator.onLine || flushing.current) return;
-    try {
-      const snapshot = await loadAuthorizedState(getToken, signal);
-      if (signal.aborted) return;
-      if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403, true);
-      const rebased = rebaseOfflineOutbox(outboxRef.current, snapshot.revision);
-      adoptSnapshot(snapshot, rebased);
-      outboxRef.current = rebased;
-      setOutbox(rebased);
-      await flushOutbox();
-    } catch (error) {
-      if (signal.aborted) return;
-      handleCloudError(error);
-      setCloudStatus("conflict");
+  const retryParked = useCallback(async (id: string) => {
+    const activeSession = sessionRef.current;
+    if (!activeSession) return;
+    let view = stateRef.current;
+    const from: string[] = [];
+    const commands: MutationCommand[] = [];
+    for (const { command: held } of familyOf(queueRef.current.parked, id)) {
+      let mutation = held.mutation;
+      if (targetOf(mutation) && !itemFor(view, mutation)) {
+        // Removed by someone else. An edit can put it back; a delete has nothing left to do.
+        if (mutation.type === "updateExpense") mutation = { type: "addExpense", expense: { ...mutation.expense, receipt: undefined } };
+        else if (mutation.type === "updateGroup") mutation = { type: "addGroup", group: mutation.group };
+        else if (mutation.type !== "updateLinkedExpense") { from.push(held.id); continue; }
+      }
+      // A group edit never carries an older open or closed state back with it.
+      if (mutation.type === "updateGroup") {
+        const { status, closedAt } = itemFor(view, mutation) as Group;
+        mutation = { ...mutation, group: { ...mutation.group, status, closedAt } };
+      }
+      // Built on what is on screen now, because the person has just chosen to.
+      if (mutation.type === "updateExpense") mutation = { ...mutation, expense: { ...mutation.expense, lastChangeId: changeIdOf(view, mutation) } };
+      try {
+        const command = createCommand(view, [...queueRef.current.outbox, ...commands], cloudRevision.current, mutation);
+        view = applyFinancialMutation(view, command.mutation, activeSession.personId, command.createdAt, command.id);
+        commands.push(command);
+        from.push(held.id);
+      } catch (error) {
+        // Anything from here on stays held.
+        setCloudError(error instanceof Error ? error.message : "This change no longer fits the ledger.");
+        break;
+      }
     }
-  }, [accountId, adoptSnapshot, flushOutbox, getToken, handleCloudError]);
+    if (!from.length) return;
+    stateRef.current = view;
+    rawDispatch({ type: "hydrate", state: view });
+    const saved = commitQueue({ requeue: { from, commands } });
+    if (commands.length) setCloudStatus((status) => status === "synced" ? (navigator.onLine ? "saving" : "offline") : status);
+    await saved;
+  }, [commitQueue]);
 
-  const signOut = useGuardedSignOut(accountId, outbox.length, onSignOut);
+  const discardParked = useCallback(async (id: string) => {
+    setCloudError(null);
+    await commitQueue({ remove: familyOf(queueRef.current.parked, id).map((entry) => entry.command.id) });
+  }, [commitQueue]);
+
+  const pendingCount = queue.outbox.length + queue.parked.length;
+  const signOut = useGuardedSignOut(accountId, pendingCount, onSignOut);
 
   const peopleById = useMemo(
     () => new Map(state.people.map((p) => [p.id, p])),
@@ -594,24 +608,27 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
 
   const cloud = useMemo<CloudControls>(
     () => ({
-      status: cloudStatus,
+      status: cloudStatus === "synced" && queue.parked.length ? "conflict" : cloudStatus,
       error: cloudError,
       lastSavedAt,
-      pendingCount: outbox.length,
+      pendingCount,
+      queuedCount: queue.outbox.length,
+      parked: queue.parked,
       retry: retryCloud,
       refresh: () => pullFromCloud(false),
-      useCloudVersion,
-      keepLocalVersion,
+      retryParked,
+      discardParked,
     }),
     [
       cloudError,
       cloudStatus,
+      discardParked,
       lastSavedAt,
-      outbox.length,
-      keepLocalVersion,
+      pendingCount,
       pullFromCloud,
+      queue,
       retryCloud,
-      useCloudVersion,
+      retryParked,
     ],
   );
 
@@ -636,8 +653,8 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
         <h1>{cloudStatus === "offline" ? "Workspace unavailable offline" : cloudError ? "Could not open your workspace" : "Opening your workspace…"}</h1>
         {cloudStatus === "offline" && <p>Connect to the internet to open your ledger.</p>}
         {cloudError && <p role="alert">{cloudError}</p>}
-        {cloudStatus !== "connecting" && outbox.length > 0 && (
-          <p>{outbox.length === 1 ? "1 unsent change is" : `${outbox.length} unsent changes are`} still on this device. This account can sync {outbox.length === 1 ? "it" : "them"} once the ledger opens again.</p>
+        {cloudStatus !== "connecting" && pendingCount > 0 && (
+          <p>{pendingCount === 1 ? "1 unsent change is" : `${pendingCount} unsent changes are`} still on this device. This account can sync {pendingCount === 1 ? "it" : "them"} once the ledger opens again.</p>
         )}
         <div className="account-loading-actions">
           {cloudError && cloudStatus !== "offline" && <button className="btn btn-secondary" type="button" onClick={() => void retryCloud()}>Retry</button>}

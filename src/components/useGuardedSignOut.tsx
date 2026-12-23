@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
-import { loadOfflineAccount } from "../offline";
+import { loadOfflineAccount, unsentCount as countUnsent } from "../offline";
 import { ConfirmDialog } from "./Dialog";
 
 /** Signing out erases this account from the device, so confirm first if that would lose unsent changes. */
@@ -21,7 +21,7 @@ export function useGuardedSignOut(
   const request = useCallback(async () => {
     // Another tab may have queued changes that this one has not loaded.
     const stored = await loadOfflineAccount(accountId).catch(() => null);
-    const count = Math.max(pending.current, stored?.outbox.length ?? 0);
+    const count = Math.max(pending.current, countUnsent(stored));
     if (count) setUnsentCount(count);
     else signOut();
   }, [accountId, signOut]);

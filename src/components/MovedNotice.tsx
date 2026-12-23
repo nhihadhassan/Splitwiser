@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { countUnsentChanges, loadOfflineAccount } from "../offline";
+import { countUnsentChanges, loadOfflineAccount, unsentCount } from "../offline";
 import { isOldAddress, NEW_SITE_HOST, NEW_SITE_URL } from "../site";
 import { useStore } from "../store";
 
@@ -28,12 +28,13 @@ function SignedInNotice() {
   const leave = async () => {
     // Another tab may have queued changes that this one has not loaded.
     const stored = await loadOfflineAccount(session.accountId).catch(() => null);
-    if (stored?.outbox.length) setStoredCount(stored.outbox.length);
+    const count = unsentCount(stored);
+    if (count) setStoredCount(count);
     else window.location.assign(NEW_SITE_URL);
   };
 
   if (status === "conflict") {
-    return <Notice>Before you switch, open the sync status at the top and choose which version to keep.</Notice>;
+    return <Notice>Before you switch, open the sync status at the top and decide what to do with the changes waiting there.</Notice>;
   }
   if (status === "offline") {
     return (

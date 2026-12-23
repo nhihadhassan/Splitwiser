@@ -1,6 +1,6 @@
 import { BlobPreconditionFailedError, del, get, head, put } from "@vercel/blob";
 import type { MutationCommand, WorkspaceEnvelopeV3 } from "../../src/types.js";
-import { applyFinancialMutation } from "../../src/domain.js";
+import { applyFinancialMutation, changeIdOf, kindOf } from "../../src/domain.js";
 import { authorizeMutation, sessionFor } from "./authorization.js";
 import { clerkClient } from "./auth.js";
 import { HttpError } from "./http.js";
@@ -62,14 +62,18 @@ async function validateReceiptMutation(
   const usedElsewhere = envelope.state.expenses.some((expense) => expense.id !== mutation.expense.id
     && (expense.receipt?.id === receipt.id || expense.receipt?.storagePath === receipt.storagePath));
   if (usedElsewhere || receipt.storagePath !== `private/receipts/${accountId}/${receipt.id}` || receipt.createdBy !== personId || receipt.width > 1600 || receipt.height > 1600 || receipt.width < 1 || receipt.height < 1) {
-    throw new HttpError(400, "Receipt attachment metadata is invalid.");
+    throw new HttpError(400, "Receipt attachment metadata is invalid.", "invalid");
   }
-  const metadata = await head(receipt.storagePath, { token: blobToken() });
+  const metadata = await head(receipt.storagePath, { token: blobToken() }).catch((error: unknown) => {
+    // A missing file will never appear: refuse the change rather than have it retried for ever.
+    if (error instanceof Error && /does not exist/i.test(error.message)) throw new HttpError(400, "The receipt photo is no longer stored. Attach it again.", "invalid");
+    throw error;
+  });
   if (metadata.size > MAX_RECEIPT_BYTES || (metadata.contentType !== "image/jpeg" && metadata.contentType !== "image/webp")) {
-    throw new HttpError(400, "Receipt must be a JPEG or WebP image no larger than 1 MB.");
+    throw new HttpError(400, "Receipt must be a JPEG or WebP image no larger than 1 MB.", "invalid");
   }
   const receiptUsageBytes = envelope.receiptUsageBytes - (previous?.sizeBytes ?? 0) + metadata.size;
-  if (receiptUsageBytes > MAX_WORKSPACE_RECEIPT_BYTES) throw new HttpError(413, "Receipt storage has reached its workspace safety limit.");
+  if (receiptUsageBytes > MAX_WORKSPACE_RECEIPT_BYTES) throw new HttpError(413, "Receipt storage has reached its workspace safety limit.", "invalid");
   const normalizedReceipt = {
     ...receipt,
     mimeType: metadata.contentType as "image/jpeg" | "image/webp",
@@ -165,27 +169,72 @@ export async function resolveWorkspaceSession(accountId: string): Promise<Stored
       if (!(error instanceof BlobPreconditionFailedError)) throw error;
     }
   }
-  throw new HttpError(409, "The workspace changed while linking this account. Please try again.");
+  throw new HttpError(409, "The workspace changed while linking this account. Please try again.", "busy");
+}
+
+const isId = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 160;
+
+function addsExistingId(state: WorkspaceEnvelopeV3["state"], mutation: MutationCommand["mutation"]): boolean {
+  switch (mutation.type) {
+    case "addExpense": return state.expenses.some((item) => item.id === mutation.expense.id);
+    case "addSettlement": return state.settlements.some((item) => item.id === mutation.settlement.id);
+    case "addPerson": return state.people.some((item) => item.id === mutation.person.id);
+    case "addGroup": return state.groups.some((item) => item.id === mutation.group.id);
+    default: return false;
+  }
+}
+
+/** An edit that opens or closes a group is held to the same rule as closing a trip. */
+function changesGroupStatus(state: WorkspaceEnvelopeV3["state"], mutation: MutationCommand["mutation"]): boolean {
+  if (mutation.type !== "updateGroup") return false;
+  const current = state.groups.find((group) => group.id === mutation.group.id);
+  return Boolean(current) && ((current!.status ?? "open") !== (mutation.group.status ?? "open") || current!.closedAt !== mutation.group.closedAt);
+}
+
+/**
+ * True when nothing has happened since the sender looked, apart from the changes
+ * it says it had queued ahead. Counting revisions alone is not enough: a refused
+ * change and someone else's saved one would cancel out.
+ */
+function isUpToDate(envelope: WorkspaceEnvelopeV3, command: MutationCommand): boolean {
+  if (command.baseRevision !== envelope.revision) return false;
+  const after = command.after;
+  if (!after?.length) return true;
+  const recent = new Set(envelope.appliedMutationIds.slice(-after.length));
+  return after.every((id) => recent.has(id));
 }
 
 export async function applyMutationCommand(accountId: string, command: MutationCommand): Promise<WorkspaceEnvelopeV3> {
-  if (!command || typeof command.id !== "string" || command.id.length < 8 || command.id.length > 160 || !Number.isInteger(command.baseRevision) || !command.mutation) {
-    throw new HttpError(400, "Mutation command is invalid.");
+  if (!command || typeof command.id !== "string" || command.id.length < 8 || command.id.length > 160 || !Number.isInteger(command.baseRevision) || !command.mutation
+    || (command.basedOnChangeId !== undefined && !isId(command.basedOnChangeId))
+    || (command.after !== undefined && !(Array.isArray(command.after) && command.after.length <= MAX_MUTATION_IDS && command.after.every(isId)))) {
+    throw new HttpError(400, "Mutation command is invalid.", "invalid");
   }
   validateMutation(command.mutation);
   for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
     const stored = await resolveWorkspaceSession(accountId);
     if (stored.envelope.appliedMutationIds.includes(command.id)) return stored.envelope;
-    if (command.baseRevision !== stored.envelope.revision) {
-      throw new HttpError(409, "This item changed on another device. Refresh before trying again.");
+    const kind = kindOf(command);
+    // Only the owner may edit a group, so only the owner may learn that its status differs.
+    const strict = kind === "strict" || (stored.session.role === "owner" && changesGroupStatus(stored.envelope.state, command.mutation));
+    if (strict && !isUpToDate(stored.envelope, command)) {
+      throw new HttpError(409, "This item changed on another device. Refresh before trying again.", "stale");
     }
     authorizeMutation(stored.envelope, stored.session, command);
+    if (kind === "add" && addsExistingId(stored.envelope.state, command.mutation)) {
+      throw new HttpError(409, "This has already been added.", "invalid");
+    }
+    if (kind === "item") {
+      const current = changeIdOf(stored.envelope.state, command.mutation);
+      if (current === undefined) throw new HttpError(404, "This was removed on another device.", "gone");
+      if (current !== command.basedOnChangeId) throw new HttpError(409, "Someone else changed this.", "clash");
+    }
     const validated = await validateReceiptMutation(stored.envelope, accountId, stored.session.personId, command);
     let state: WorkspaceEnvelopeV3["state"];
     try {
-      state = applyFinancialMutation(stored.envelope.state, validated.command.mutation, stored.session.personId);
+      state = applyFinancialMutation(stored.envelope.state, validated.command.mutation, stored.session.personId, Date.now(), command.id);
     } catch (error) {
-      throw new HttpError(400, error instanceof Error ? error.message : "Financial mutation is invalid.");
+      throw new HttpError(400, error instanceof Error ? error.message : "Financial mutation is invalid.", "invalid");
     }
     const envelope: WorkspaceEnvelopeV3 = {
       ...stored.envelope,
@@ -206,5 +255,5 @@ export async function applyMutationCommand(accountId: string, command: MutationC
       if (!(error instanceof BlobPreconditionFailedError)) throw error;
     }
   }
-  throw new HttpError(409, "The workspace is busy. Refresh and try again.");
+  throw new HttpError(409, "The workspace is busy. Refresh and try again.", "busy");
 }
