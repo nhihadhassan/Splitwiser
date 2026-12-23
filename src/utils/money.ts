@@ -9,13 +9,25 @@ export function formatMoney(cents: number, currency = "CAD"): string {
   return `${sign}${unit}${dollars.toLocaleString("en-US")}.${rem.toString().padStart(2, "0")}`;
 }
 
-/** Parse a user-typed dollar string ("12.50") into cents; returns NaN when invalid. */
+/** Optional currency sign around a typed amount. */
+const CURRENCY_PREFIX = /^(?:R\$|CA\$|C\$|\$)\s*/i;
+const CURRENCY_SUFFIX = /\s*\$$/;
+/** No thousands separators: "45", "45,9", ".50", "12.". */
+const PLAIN_AMOUNT = /^(\d*)(?:[.,](\d{0,2}))?$/;
+/** One kind of thousands separator before groups of three; any decimal uses the other kind. */
+const GROUPED_AMOUNT = /^([1-9]\d{0,2}(?:([.,])\d{3})(?:\2\d{3})*)(?:(?!\2)[.,](\d{0,2}))?$/;
+
+/** Parse a typed amount ("45.90", "1.234,56", "R$ 45,90") into cents; returns NaN when invalid or unclear. */
 export function parseMoney(input: string): number {
-  const trimmed = input.trim().replace(/[$,]/g, "");
-  if (trimmed === "" || !/^\d*(\.\d{0,2})?$/.test(trimmed)) return NaN;
-  const value = Number(trimmed);
-  if (!Number.isFinite(value)) return NaN;
-  return Math.round(value * 100);
+  const trimmed = input.trim().replace(CURRENCY_PREFIX, "").replace(CURRENCY_SUFFIX, "");
+  const match = PLAIN_AMOUNT.exec(trimmed);
+  const grouped = match ? null : GROUPED_AMOUNT.exec(trimmed);
+  const whole = match ? match[1] : grouped?.[1].replace(/[.,]/g, "");
+  const fraction = (match ? match[2] : grouped?.[3]) ?? "";
+  if (whole === undefined || whole + fraction === "") return NaN;
+  // Joining the digits avoids multiplying a floating-point number.
+  const cents = Number(whole + fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(cents) ? cents : NaN;
 }
 
 /** Convert cents to an editable dollar string. */
