@@ -18,6 +18,8 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - The app moved to `fairshare.nhihadhassan.ca`. The old Vercel address must keep opening the app, never redirect: unsent changes exist only in that address's browser storage. `MovedNotice` offers the new address there once nothing is unsent.
 - A queued change is only sent with a session token that belongs to the account that made it.
 - Redis failure cannot block financial reads or writes.
+- The first save of each hour keeps the ledger as it was before that hour in `private/backups/hour-<slot>.json`. There are 336 slots (14 days of hours). A slot is replaced when a change is made in that hour of a later round, so a copy lasts at least 14 days and longer in quiet periods. A backup that fails or takes over 4 seconds is logged and never blocks a save.
+- Backup downloads are for the owner only and leave out sign-in links.
 - Receipt OCR is local and suggestions are never saved without confirmation.
 
 ## Latest bug sweep (2026-08-23)
@@ -47,3 +49,18 @@ The source tree contains synthetic fixtures only. Real production state must ent
 ## Operations
 
 Social writes stop before the Upstash free allowance is endangered. Receipt metadata and storage usage are enforced server-side. Production intentionally fails closed if Clerk or the replacement private Blob token is absent. Do not restore the former fixed-key endpoint.
+
+## Restoring a backup
+
+Restoring replaces everyone's costs, groups and payments with an older copy. Anything saved since that copy is lost from the ledger, so download the current one first.
+
+1. Ask everyone to stop making changes and to leave the app closed until you say so.
+2. As the owner, open the sync status in the app, then Backups, and download the copy you want. If the app won't open, find `private/backups/hour-<slot>.json` in the production Blob store in Vercel. Its upload time says when it was made.
+3. Set `BLOB_READ_WRITE_TOKEN` for the production store in your shell. Unset `SPLITWISER_BLOB_READ_WRITE_TOKEN`, which would be used first. Never commit either.
+4. Check what would change. Nothing is written without `--write`:
+   `node scripts/restore-backup.mjs --input fairshare-backup.json`
+   or `node scripts/restore-backup.mjs --from private/backups/hour-012.json`
+5. Compare the counts, then run the same command with `--write`. It stops if someone saved in the meantime, keeps the ledger it replaced in `private/backups/before-restore-<time>.json`, and reads the result back to check it.
+6. Open the app, check the balances, then tell everyone to reload.
+
+The restored ledger gets a newer revision, so every phone picks it up. Current sign-in links are kept, and an account whose link is disabled can't link itself again. People added since the copy was made are missing from it, so add and invite them again. Downloaded copies leave the links out: if the current ledger's links can't be read, use `--from`. Changes still waiting on a phone are sent as usual, and edits to anything that differs ask for a choice. Photos deleted since the copy was made don't come back.

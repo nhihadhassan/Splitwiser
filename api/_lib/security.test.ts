@@ -9,7 +9,7 @@ const store = vi.hoisted(() => ({
 vi.mock("@vercel/blob", () => ({
   BlobPreconditionFailedError: class extends Error {},
   get: async () => ({ statusCode: 200, stream: new Response(store.doc).body, blob: { etag: '"1"' } }),
-  put: async (_path: string, body: string) => { store.doc = body; },
+  put: async (path: string, body: string) => { if (path === LEDGER) store.doc = body; },
   head: async () => ({ size: 10, contentType: "image/jpeg" }),
   del: async (paths: string[]) => { store.deleted.push(paths); },
   list: async () => ({ blobs: store.blobs, hasMore: false }),

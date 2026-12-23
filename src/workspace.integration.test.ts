@@ -21,7 +21,8 @@ vi.mock("@vercel/blob", () => {
       stream: new Blob([JSON.stringify(memory.envelope)]).stream(),
       blob: { etag: memory.etag },
     })),
-    put: vi.fn(async (_path: string, body: string, options: { ifMatch?: string }) => {
+    put: vi.fn(async (path: string, body: string, options: { ifMatch?: string }) => {
+      if (path.startsWith("private/backups/")) return {};
       memory.puts += 1;
       memory.lastIfMatch = options.ifMatch;
       if (memory.failNextWrite) {

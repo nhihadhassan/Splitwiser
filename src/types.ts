@@ -419,6 +419,14 @@ export interface WorkspaceEnvelopeV3 {
   state: AppState;
 }
 
+/** One of the hourly ledger copies the owner can download. */
+export interface BackupSummary {
+  slot: number;
+  /** The copy holds the ledger as it was just before this moment. */
+  savedAt: string;
+  sizeBytes: number;
+}
+
 export interface AuthorizedSnapshot {
   version: 3;
   revision: number;
