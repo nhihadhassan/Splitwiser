@@ -130,45 +130,61 @@ function financialGroupIdsForMutation(state: AppState, mutation: FinancialMutati
   }
 }
 
+const WHO_MAY: Record<FinancialMutation["type"], "owner" | "member"> = {
+  addExpense: "member",
+  updateExpense: "member",
+  deleteExpense: "member",
+  addSettlement: "member",
+  deleteSettlement: "member",
+  addPerson: "owner",
+  addGroup: "owner",
+  updateGroup: "owner",
+  deleteGroup: "owner",
+  setTripStatus: "owner",
+  updateReconciliation: "owner",
+  updateLinkedExpense: "owner",
+};
+
 export function authorizeMutation(
   envelope: WorkspaceEnvelopeV3,
   session: SessionProfile,
   command: MutationCommand,
 ): void {
   const mutation = command.mutation;
+  // Deny by default: a type that is not listed is refused for everyone.
+  const allowed = Object.prototype.hasOwnProperty.call(WHO_MAY, mutation.type) ? WHO_MAY[mutation.type] : undefined;
+  if (!allowed) throw new HttpError(403, "This change is not allowed.", "forbidden");
   if (session.role === "owner") {
     const ownerGroupIds = financialGroupIdsForMutation(envelope.state, mutation);
-    if (ownerGroupIds.some((groupId) => groupId === undefined)) throw new HttpError(404, "Financial item was not found.");
+    if (ownerGroupIds.some((groupId) => groupId === undefined)) throw new HttpError(404, "Financial item was not found.", "gone");
     for (const ownerGroupId of new Set(ownerGroupIds.filter((groupId): groupId is string => typeof groupId === "string"))) {
       const group = envelope.state.groups.find((item) => item.id === ownerGroupId);
-      if (!group) throw new HttpError(404, "Group was not found.");
-      if (group.status === "closed") throw new HttpError(409, "This group is closed and read-only.");
+      if (!group) throw new HttpError(404, "Group was not found.", "gone");
+      if (group.status === "closed") throw new HttpError(409, "This group is closed and read-only.", "closed");
     }
     return;
   }
-  if (mutation.type === "addPerson" || mutation.type === "addGroup" || mutation.type === "updateGroup" || mutation.type === "deleteGroup" || mutation.type === "setTripStatus" || mutation.type === "updateReconciliation" || mutation.type === "updateLinkedExpense") {
-    throw new HttpError(403, "Only the owner can make this change.");
-  }
+  if (allowed !== "member") throw new HttpError(403, "Only the owner can make this change.", "forbidden");
   const financialGroupIds = financialGroupIdsForMutation(envelope.state, mutation);
-  if (financialGroupIds.some((groupId) => groupId === undefined)) throw new HttpError(404, "Financial item was not found.");
+  if (financialGroupIds.some((groupId) => groupId === undefined)) throw new HttpError(404, "Financial item was not found.", "gone");
   const stringGroupIds = new Set(financialGroupIds.filter((groupId): groupId is string => typeof groupId === "string"));
   for (const groupId of stringGroupIds) {
     const group = envelope.state.groups.find((item) => item.id === groupId);
-    if (!group || !group.memberIds.includes(session.personId)) throw new HttpError(403, "You are not a member of this group.");
-    if (group.status === "closed") throw new HttpError(409, "This group is closed and read-only.");
+    if (!group || !group.memberIds.includes(session.personId)) throw new HttpError(403, "You are not a member of this group.", group ? "forbidden" : "gone");
+    if (group.status === "closed") throw new HttpError(409, "This group is closed and read-only.", "closed");
   }
   if (financialGroupIds.includes(null)) {
     // Outside a group, a member may only involve people they can already see.
     const visible = new Set(authorizedSnapshot(envelope, session).state.people.map((person) => person.id));
     if (mutation.type === "addSettlement") {
       const { fromId, toId } = mutation.settlement;
-      if (fromId !== session.personId && toId !== session.personId) throw new HttpError(403, "You cannot change this settlement.");
-      if (!visible.has(fromId) || !visible.has(toId)) throw new HttpError(403, "You cannot record a payment with this person.");
+      if (fromId !== session.personId && toId !== session.personId) throw new HttpError(403, "You cannot change this settlement.", "forbidden");
+      if (!visible.has(fromId) || !visible.has(toId)) throw new HttpError(403, "You cannot record a payment with this person.", "forbidden");
     }
     if (mutation.type === "deleteSettlement") {
       const settlement = envelope.state.settlements.find((item) => item.id === mutation.settlementId);
       if (!settlement || (settlement.fromId !== session.personId && settlement.toId !== session.personId)) {
-        throw new HttpError(403, "You cannot change this settlement.");
+        throw new HttpError(403, "You cannot change this settlement.", "forbidden");
       }
     }
     const existingExpense = mutation.type === "deleteExpense"
@@ -179,15 +195,15 @@ export function authorizeMutation(
     const submittedExpense = mutation.type === "addExpense" || mutation.type === "updateExpense" ? mutation.expense : undefined;
     for (const expense of [existingExpense, submittedExpense].filter((item): item is NonNullable<typeof item> => Boolean(item))) {
       // A zero share is not taking part: it would let someone assign debt between other people.
-      if (!expense.splits.some((split) => split.personId === session.personId && (split.owes > 0 || split.paid > 0))) throw new HttpError(403, "You cannot change this financial item.");
-      if (expense.splits.some((split) => !envelope.state.people.some((person) => person.id === split.personId))) throw new HttpError(400, "Expense participant was not found.");
-      if (expense.splits.some((split) => !visible.has(split.personId))) throw new HttpError(403, "You cannot add this person to an expense.");
+      if (!expense.splits.some((split) => split.personId === session.personId && (split.owes > 0 || split.paid > 0))) throw new HttpError(403, "You cannot change this financial item.", "forbidden");
+      if (expense.splits.some((split) => !envelope.state.people.some((person) => person.id === split.personId))) throw new HttpError(400, "Expense participant was not found.", "invalid");
+      if (expense.splits.some((split) => !visible.has(split.personId))) throw new HttpError(403, "You cannot add this person to an expense.", "forbidden");
     }
   }
   if (mutation.type === "addExpense" || mutation.type === "updateExpense") {
     const targetGroup = mutation.expense.groupId ? envelope.state.groups.find((group) => group.id === mutation.expense.groupId) : null;
     if (targetGroup && mutation.expense.splits.some((split) => !targetGroup.memberIds.includes(split.personId))) {
-      throw new HttpError(400, "Every expense participant must belong to the group.");
+      throw new HttpError(400, "Every expense participant must belong to the group.", "invalid");
     }
   }
 }

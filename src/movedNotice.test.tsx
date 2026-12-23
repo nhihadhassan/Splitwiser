@@ -62,7 +62,7 @@ describe("the moved notice", () => {
     ["synced", 1, "Saving 1 change."],
     ["error", 1, "1 change not saved online yet"],
     ["error", 0, "Sync is paused"],
-    ["conflict", 1, "choose which version to keep"],
+    ["conflict", 1, "decide what to do with the changes waiting there"],
   ])("holds people back while %s with %i unsent", async (status, pending, message) => {
     cloud(status, pending);
     await render(true);

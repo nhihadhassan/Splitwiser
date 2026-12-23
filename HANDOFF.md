@@ -14,7 +14,7 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - Closed groups are read-only while lifecycle history remains preserved.
 - Mutation IDs are idempotent and writes use Blob ETag preconditions.
 - Choosing Sign out clears that account's cached financial snapshot and outbox, after a warning when changes are unsent.
-- A rejected request or an expired session hides and removes the cached snapshot but keeps the outbox for the same account. Nothing except a deliberate sign-out, Undo, or choosing the online version may discard unsent changes.
+- A rejected request or an expired session hides and removes the cached snapshot but keeps the outbox for the same account. Nothing except a deliberate sign-out, Undo, or choosing Discard or Keep theirs for a held change may discard unsent changes.
 - The app moved to `fairshare.nhihadhassan.ca`. The old Vercel address must keep opening the app, never redirect: unsent changes exist only in that address's browser storage. `MovedNotice` offers the new address there once nothing is unsent.
 - A queued change is only sent with a session token that belongs to the account that made it.
 - Redis failure cannot block financial reads or writes.
@@ -27,6 +27,8 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - Closed-group expenses and payments remain read-only from group and friend surfaces, and server authorization checks both the source and destination group of expense updates.
 - Group edits reject reversed trip dates and preserve members who have financial history. Reopening percentage/share splits preserves their exact saved cent allocation.
 - Restored offline changes restart automatically after the authenticated cloud session loads instead of remaining stuck at “Saving…” without reaching the mutation endpoint. The status dialog reports the pending count and provides clear save, retry, refresh, and conflict actions.
+- Adding a cost, payment, person, or group never needs the latest ledger revision. Editing or deleting one is checked against that item's `lastChangeId`, which only an applied change may set. Deleting a group, closing or reopening a trip, and reconciliation still need the latest revision and are never moved onto a newer ledger automatically.
+- A change the server refuses is held on the device with its reason, and the rest of the queue continues. Two windows of one account merge their queues in one IndexedDB transaction instead of replacing them.
 - Large reconciliation mutations use a compressed transport and a bounded server decoder so statement-backed changes fit within the online save limit. Failed requests stop after one attempt instead of entering a retry loop, and the cloud dialog is portaled above every page layer with the shared focus trap.
 - The verified local gate is 16 test files / 110 tests, a production build, desktop and 320 px route checks, and WCAG A/AA browser audits with zero reported violations. Signed-in production financial writes still require an authenticated owner/member verification session.
 

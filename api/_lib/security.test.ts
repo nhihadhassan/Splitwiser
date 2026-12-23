@@ -71,7 +71,7 @@ describe("receipt paths", () => {
 
   it("leaves the image alone when an existing expense is added again", async () => {
     await run({ type: "addExpense", expense: { ...expense, receipt } });
-    await run({ type: "addExpense", expense });
+    await expect(run({ type: "addExpense", expense })).rejects.toMatchObject({ status: 409, code: "invalid" });
     expect(store.deleted).toEqual([]);
   });
 

@@ -1,29 +1,45 @@
-import type { AuthorizedSnapshot, MutationCommand } from "./types";
+import type { AuthorizedSnapshot, MutationCommand, RefusalCode } from "./types";
 
 export type TokenProvider = () => Promise<string | null>;
 
 export const COMPRESSED_MUTATION_CONTENT_TYPE = "application/vnd.splitwiser.mutation+gzip";
 const COMPRESSION_THRESHOLD_BYTES = 200_000;
+const BUSY_RETRIES = 3;
 
 export class CloudSyncError extends Error {
   status: number;
   /** True when the account itself was turned away, rather than one change. */
   accessDenied: boolean;
+  /** Absent from servers that predate refusal codes. */
+  code?: RefusalCode;
 
-  constructor(message: string, status: number, accessDenied = status === 401) {
+  constructor(message: string, status: number, accessDenied = status === 401, code?: RefusalCode) {
     super(message);
     this.name = "CloudSyncError";
     this.status = status;
     this.accessDenied = accessDenied;
+    this.code = code;
   }
 }
 
+/**
+ * True when the server looked at this change and will not take it as it stands.
+ * Anything that might work later (offline, expired session, rate limit, server
+ * fault, busy ledger) is not a refusal, and the change stays queued.
+ */
+export function isRefusal(error: unknown): error is CloudSyncError {
+  if (!(error instanceof CloudSyncError) || error.accessDenied || error.code === "busy") return false;
+  // A bare 404 is a missing endpoint, not a missing item.
+  if (error.status === 404) return Boolean(error.code);
+  return [400, 403, 409, 413, 422].includes(error.status);
+}
+
 async function responseError(response: Response): Promise<CloudSyncError> {
-  const body = (await response.json().catch(() => null)) as { error?: string } | null;
+  const body = (await response.json().catch(() => null)) as { error?: string; code?: RefusalCode } | null;
   const fallback = response.status === 413
     ? "This queued change is too large to save online. It remains safely stored on this device."
     : "Private sync is temporarily unavailable.";
-  return new CloudSyncError(body?.error ?? fallback, response.status);
+  return new CloudSyncError(body?.error ?? fallback, response.status, response.status === 401, body?.code);
 }
 
 export async function mutationRequestBody(command: MutationCommand): Promise<{ body: BodyInit; contentType: string }> {
@@ -75,23 +91,35 @@ export async function loadAuthorizedState(getToken: TokenProvider, signal?: Abor
   if (!response.ok) {
     const error = await responseError(response);
     // Opening the ledger only answers 403 or 409 when the account has no active link to it.
-    error.accessDenied = [401, 403, 409].includes(response.status);
+    error.accessDenied = [401, 403, 409].includes(response.status) && error.code !== "busy";
     throw error;
   }
   return response.json() as Promise<AuthorizedSnapshot>;
 }
 
+function pause(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, milliseconds);
+    signal?.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+  });
+}
+
 export async function sendMutation(getToken: TokenProvider, command: MutationCommand, signal?: AbortSignal): Promise<AuthorizedSnapshot> {
   const payload = await mutationRequestBody(command);
-  const response = await fetch("/api/mutations", {
-    method: "POST",
-    headers: {
-      ...(await authorizedHeaders(getToken)),
-      "Content-Type": payload.contentType,
-    },
-    body: payload.body,
-    signal,
-  });
-  if (!response.ok) throw await responseError(response);
-  return response.json() as Promise<AuthorizedSnapshot>;
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetch("/api/mutations", {
+      method: "POST",
+      headers: {
+        ...(await authorizedHeaders(getToken)),
+        "Content-Type": payload.contentType,
+      },
+      body: payload.body,
+      signal,
+    });
+    if (response.ok) return response.json() as Promise<AuthorizedSnapshot>;
+    const error = await responseError(response);
+    if (error.code !== "busy" || attempt >= BUSY_RETRIES) throw error;
+    // Someone else was saving. Wait a moment, unevenly, so two phones part ways.
+    await pause(150 * 2 ** attempt + Math.random() * 200, signal);
+  }
 }
