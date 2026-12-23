@@ -43,8 +43,8 @@ export function Layout() {
   return (
     <>
       <header className="topbar">
-        <NavLink to="/" className="brand" aria-label="Splitwiser overview">
-          <BrandMark /> <span className="brand-name">SPLITWISER</span>
+        <NavLink to="/" className="brand" aria-label="FairShare overview">
+          <BrandMark /> <span className="brand-name">FAIRSHARE</span>
         </NavLink>
         <div className="spacer" />
         {showGlobalAddExpense && (
@@ -72,7 +72,7 @@ export function Layout() {
       <div className="layout">
         <nav className="nav">
           <NavLink to="/" className="side-brand">
-            <BrandMark /> SPLITWISER
+            <BrandMark /> FAIRSHARE
           </NavLink>
           <NavLink to="/" end className="nav-link">
             <NavIcon type="overview" /> Overview

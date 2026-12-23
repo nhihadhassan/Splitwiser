@@ -1,6 +1,6 @@
 # Warm Ledger Design System
 
-Splitwiser should feel like a carefully kept travel notebook: warm, legible, restrained, and dependable. Financial meaning has priority over decoration.
+FairShare should feel like a carefully kept travel notebook: warm, legible, restrained, and dependable. Financial meaning has priority over decoration.
 
 ## Foundation
 
