@@ -83,6 +83,39 @@
   min-height: 44px;
 }
 
+.backup-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border-default);
+}
+
+.backup-panel h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.backup-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.backup-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  color: var(--color-text-secondary);
+}
+
+.backup-list .btn {
+  min-height: 44px;
+}
+
 @media (max-width: 680px) {
   .cloud-status-badge {
     min-height: 44px;

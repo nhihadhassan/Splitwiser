@@ -3,6 +3,7 @@ import type { MutationCommand, WorkspaceEnvelopeV3 } from "../../src/types.js";
 import { applyFinancialMutation, changeIdOf, kindOf } from "../../src/domain.js";
 import { authorizeMutation, sessionFor } from "./authorization.js";
 import { clerkClient } from "./auth.js";
+import { keepHourlyBackup } from "./backups.js";
 import { HttpError } from "./http.js";
 import { isReceiptPath } from "./receiptPaths.js";
 import { validateMutation } from "./validation.js";
@@ -115,15 +116,17 @@ export async function readWorkspace(): Promise<StoredWorkspace> {
   return { envelope, etag: result.blob.etag.replace(/^W\//, "") };
 }
 
-async function writeWorkspace(envelope: WorkspaceEnvelopeV3, etag: string): Promise<void> {
+async function writeWorkspace(envelope: WorkspaceEnvelopeV3, stored: StoredWorkspace): Promise<void> {
   await put(WORKSPACE_PATH, JSON.stringify(envelope), {
     access: "private",
     token: blobToken(),
     allowOverwrite: true,
     contentType: "application/json",
     cacheControlMaxAge: 60,
-    ifMatch: etag,
+    ifMatch: stored.etag,
   });
+  // After the save, so that only the phone that won the race makes the copy.
+  await keepHourlyBackup(stored.envelope, blobToken());
 }
 
 async function invitedPersonId(accountId: string): Promise<string | null> {
@@ -141,6 +144,9 @@ export async function resolveWorkspaceSession(accountId: string): Promise<Stored
       if (!(error instanceof HttpError) || error.status !== 403) throw error;
     }
 
+    if (stored.envelope.accountLinks.some((link) => link.accountId === accountId && link.status === "disabled")) {
+      throw new HttpError(403, "This account no longer has access to FairShare.");
+    }
     const ownerAccountId = process.env.SPLITWISER_OWNER_USER_ID?.trim();
     const personId = accountId === ownerAccountId
       ? stored.envelope.ownerPersonId
@@ -163,7 +169,7 @@ export async function resolveWorkspaceSession(accountId: string): Promise<Stored
       },
     };
     try {
-      await writeWorkspace(envelope, stored.etag);
+      await writeWorkspace(envelope, stored);
       return { envelope, etag: stored.etag, session: sessionFor(envelope, accountId) };
     } catch (error) {
       if (!(error instanceof BlobPreconditionFailedError)) throw error;
@@ -245,7 +251,7 @@ export async function applyMutationCommand(accountId: string, command: MutationC
       state,
     };
     try {
-      await writeWorkspace(envelope, stored.etag);
+      await writeWorkspace(envelope, stored);
       const removable = validated.removedReceiptPaths.filter(isReceiptPath);
       if (removable.length) {
         void del(removable, { token: blobToken() }).catch(() => undefined);

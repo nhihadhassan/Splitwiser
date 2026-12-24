@@ -3,6 +3,7 @@ import { itemFor, targetOf } from "../domain";
 import { familyOf, type ParkedChange } from "../offline";
 import { useStore, type CloudStatus } from "../store";
 import { formatMoney } from "../utils/money";
+import { BackupPanel } from "./BackupPanel";
 import { Modal } from "./Modal";
 
 const STATUS_COPY: Record<CloudStatus, { label: string; detail: string }> = {
@@ -134,6 +135,7 @@ export function CloudStatusBadge() {
             <p>{cloud.status === "offline" ? detail : cloud.error ?? detail}</p>
             {cloud.parked.length > 0 && <HeldChanges parked={cloud.parked} />}
             {cloud.lastSavedAt && <small>Last saved {new Date(cloud.lastSavedAt).toLocaleString()}</small>}
+            <BackupPanel />
           </div>
         </Modal>
       )}
