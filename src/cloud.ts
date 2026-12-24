@@ -1,3 +1,4 @@
+import { noteServerVersion } from "./appShell";
 import type { AuthorizedSnapshot, MutationCommand, RefusalCode } from "./types";
 
 export type TokenProvider = () => Promise<string | null>;
@@ -88,6 +89,7 @@ async function requestState(getToken: TokenProvider, query: string, signal?: Abo
     cache: "no-store",
     signal,
   });
+  noteServerVersion(response);
   if (!response.ok) {
     const error = await responseError(response);
     // Opening the ledger only answers 403 or 409 when the account has no active link to it.
@@ -122,10 +124,12 @@ export async function sendMutation(getToken: TokenProvider, command: MutationCom
       headers: {
         ...(await authorizedHeaders(getToken)),
         "Content-Type": payload.contentType,
+        "X-FairShare-Build": String(__APP_BUILD__),
       },
       body: payload.body,
       signal,
     });
+    noteServerVersion(response);
     if (response.ok) return response.json() as Promise<AuthorizedSnapshot>;
     const error = await responseError(response);
     if (error.code !== "busy" || attempt >= BUSY_RETRIES) throw error;

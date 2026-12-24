@@ -8,6 +8,7 @@ vi.mock("@clerk/react", () => ({
   SignIn: () => null,
   UserButton: () => null,
   useAuth: () => ({ isLoaded: true, isSignedIn: false, userId: null }),
+  useClerk: () => ({ status: "ready" }),
 }));
 
 vi.mock("./components/MovedNotice", () => ({ MovedNotice: () => null }));

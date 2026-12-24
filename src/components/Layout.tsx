@@ -10,12 +10,14 @@ import { DeferredAddExpenseModal, preloadAddExpenseModal } from "./DeferredAddEx
 import { AddFriendModal } from "./AddFriendModal";
 import { CloudStatusBadge } from "./CloudStatusBadge";
 import { GroupModal } from "./GroupModal";
+import { InstallModal, canInstall } from "./InstallModal";
 import { InvitationModal } from "./InvitationModal";
 import { BrandMark, GroupBadge, NavIcon, SignOutIcon } from "./Icons";
 import { loadSocialUnreadSummary } from "../social";
 import { Modal } from "./Modal";
 import { MovedNotice } from "./MovedNotice";
 import { SiteFooter } from "./SiteFooter";
+import { UpdateNotice } from "./UpdateNotice";
 
 export function Layout() {
   const { state, peopleById, currentPersonId, session, undo, cloud, getToken, requestSignOut } = useStore();
@@ -26,6 +28,7 @@ export function Layout() {
   const [addingExpense, setAddingExpense] = useState(false);
   const [showingMore, setShowingMore] = useState(false);
   const [inviting, setInviting] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const [unread, setUnread] = useState<Record<string, number>>({});
 
   // Waits for the ledger, so the server can answer from the same read. Saves and
@@ -158,6 +161,7 @@ export function Layout() {
             })}
         </nav>
 
+        <UpdateNotice />
         <MovedNotice signedIn />
         <Outlet context={unread} />
         <SiteFooter />
@@ -201,6 +205,7 @@ export function Layout() {
             <NavLink to="/?settle=1" onClick={() => setShowingMore(false)}><NavIcon type="settlements" /> Settlements</NavLink>
             {session.capabilities.manageInvites && <button type="button" onClick={() => { setShowingMore(false); setInviting(true); }}><NavIcon type="groups" /> Invitations</button>}
             {session.capabilities.reconcile && <NavLink to="/reconciliation" onClick={() => setShowingMore(false)}><NavIcon type="reconciliation" /> Advanced reconciliation</NavLink>}
+            {canInstall() && <button type="button" onClick={() => { setShowingMore(false); setInstalling(true); }}><NavIcon type="overview" /> Add to your phone</button>}
           </div>
         </Modal>
       )}
@@ -216,6 +221,7 @@ export function Layout() {
       {addingGroup && <GroupModal onClose={() => setAddingGroup(false)} />}
       {addingExpense && <DeferredAddExpenseModal onClose={() => setAddingExpense(false)} />}
       {inviting && <InvitationModal onClose={() => setInviting(false)} />}
+      {installing && <InstallModal onClose={() => setInstalling(false)} />}
     </>
   );
 }

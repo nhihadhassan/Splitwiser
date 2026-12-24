@@ -13,6 +13,7 @@ vi.mock("@clerk/react", () => ({
   SignIn: () => "Sign-in form",
   UserButton: () => null,
   useAuth: () => auth.current,
+  useClerk: () => ({ status: auth.current.status ?? (auth.current.isLoaded ? "ready" : "loading") }),
 }));
 // Stand in for the signed-in pages with a probe that exposes the store.
 const probe = vi.hoisted(() => ({ store: null as unknown }));
@@ -66,9 +67,16 @@ function signIn(accountId: string) {
 }
 
 const settle = () => act(async () => { for (let turn = 0; turn < 15; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0)); });
-const render = async () => {
-  await act(async () => { root.render(<MemoryRouter><AuthenticatedProduct /></MemoryRouter>); });
+const render = async (path = "/") => {
+  await act(async () => { root.render(<MemoryRouter initialEntries={[path]}><AuthenticatedProduct /></MemoryRouter>); });
   await settle();
+};
+/** Closes the app and opens it again, keeping what is on the device. */
+const reopen = async (path?: string) => {
+  await act(async () => root.unmount());
+  probe.store = null;
+  root = createRoot(browser.root);
+  await render(path);
 };
 const click = async (label: string) => { await act(async () => browser.click(label)); await settle(); };
 const store = () => probe.store as Store;
@@ -536,5 +544,136 @@ describe("asking only for what is new", () => {
     await settle();
     expect(server.expenses.map((expense) => expense.id)).toEqual(["expense-offline"]);
     expect(store().cloud).toMatchObject({ status: "synced", pendingCount: 0 });
+  });
+});
+
+describe("opening without sign-in", () => {
+  /** What the sign-in library reports when it could not be loaded. */
+  const unreachable = (status = "error") => {
+    auth.current = { status, isLoaded: status === "degraded", isSignedIn: status === "degraded" ? false : undefined, userId: undefined, getToken: () => new Promise(() => undefined) };
+  };
+  const openedOnce = async () => {
+    signIn(ALEX);
+    await render();
+    server.requests = [];
+  };
+
+  it.each(["loading", "error", "degraded"])("opens the saved ledger offline, queues three costs, and sends each once (%s)", async (status) => {
+    await openedOnce();
+    browser.navigator.onLine = false;
+    unreachable(status);
+    await reopen();
+    expect(browser.text()).toContain("LEDGER");
+    expect(store().cloud.status).toBe("offline");
+    for (const id of ["one", "two", "three"]) await addExpense(id);
+
+    // Force-quit and open again, still offline.
+    await reopen();
+    expect(store().state.expenses.filter((expense) => ["one", "two", "three"].includes(expense.id))).toHaveLength(3);
+    expect(server.requests).toEqual([]);
+
+    // Signal returns before sign-in does: still nothing is sent.
+    browser.navigator.onLine = true;
+    await act(async () => store().cloud.retry());
+    await settle();
+    expect(server.requests).toEqual([]);
+
+    const before = store();
+    signIn(ALEX);
+    await render();
+    expect(server.expenses.map((expense) => expense.id)).toEqual(["one", "two", "three"]);
+    expect(mutations().every((request) => request.accountId === ALEX)).toBe(true);
+    expect(store().cloud.status).toBe("synced");
+    // The same open pages carried on, so nothing being typed was lost.
+    expect(store().dispatch).toBe(before.dispatch);
+  });
+
+  it("still shows a cost when the app closed before the saved view caught up", async () => {
+    await openedOnce();
+    browser.navigator.onLine = false;
+    unreachable();
+    await reopen();
+    const before = structuredClone(saved()!);
+    await addExpense();
+    await act(async () => root.unmount());
+    browser.database.rows.set(ALEX, { ...before, outbox: saved()!.outbox });
+    await reopen();
+    expect(store().state.expenses.filter((expense) => expense.id === "expense-offline")).toHaveLength(1);
+    expect(store().cloud.pendingCount).toBe(1);
+    // Opening again does not add it, or its activity, twice.
+    await reopen();
+    expect(store().state.expenses.filter((expense) => expense.id === "expense-offline")).toHaveLength(1);
+    expect(store().state.financialActivity?.filter((event) => event.entityId === "expense-offline")).toHaveLength(1);
+  });
+
+  it("locks the ledger and keeps unsent changes when someone else signs in", async () => {
+    await openedOnce();
+    browser.navigator.onLine = false;
+    unreachable();
+    await reopen();
+    await addExpense();
+    browser.navigator.onLine = true;
+    signIn(SAM);
+    await render();
+    expect(store().session.accountId).toBe(SAM);
+    expect(mutations()).toEqual([]);
+    expect(saved(ALEX)?.outbox).toHaveLength(1);
+    expect(saved(ALEX)).not.toHaveProperty("state");
+
+    // Offline again, only the newer account opens.
+    browser.navigator.onLine = false;
+    unreachable();
+    await reopen();
+    expect(store().session.accountId).toBe(SAM);
+  });
+
+  it("locks the saved ledger once sign-in confirms the session ended", async () => {
+    await openedOnce();
+    auth.current = { isLoaded: true, isSignedIn: false, userId: null };
+    await reopen();
+    expect(browser.text()).toContain("Sign-in form");
+    expect(saved()).toBeUndefined();
+
+    browser.navigator.onLine = false;
+    unreachable();
+    await reopen();
+    expect(browser.text()).not.toContain("LEDGER");
+  });
+
+  it("opens nothing after a deliberate sign-out", async () => {
+    await openedOnce();
+    await act(async () => store().requestSignOut!());
+    await settle();
+    browser.navigator.onLine = false;
+    unreachable();
+    await reopen();
+    expect(browser.text()).toContain("Can’t reach sign-in yet");
+  });
+
+  it("never opens a saved ledger over an invitation", async () => {
+    await openedOnce();
+    browser.navigator.onLine = false;
+    unreachable();
+    await reopen("/join");
+    expect(browser.text()).not.toContain("LEDGER");
+    expect(browser.text()).toContain("Can’t reach sign-in yet");
+  });
+
+  it("waits for sign-in on a slow connection before opening the saved ledger", async () => {
+    await openedOnce();
+    vi.useFakeTimers();
+    try {
+      unreachable("loading");
+      await act(async () => root.unmount());
+      root = createRoot(browser.root);
+      await act(async () => { root.render(<MemoryRouter><AuthenticatedProduct /></MemoryRouter>); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_900); });
+      expect(browser.text()).toContain("Opening FairShare…");
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(browser.text()).toContain("LEDGER");
+      expect(server.requests).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

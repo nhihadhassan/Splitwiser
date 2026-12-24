@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAppShell } from "../appShell";
 import { itemFor, targetOf } from "../domain";
 import { familyOf, type ParkedChange } from "../offline";
 import { useStore, type CloudStatus } from "../store";
@@ -97,6 +98,7 @@ function HeldChanges({ parked }: { parked: ParkedChange[] }) {
 
 export function CloudStatusBadge() {
   const { cloud } = useStore();
+  const { opensOffline } = useAppShell();
   const [open, setOpen] = useState(false);
   const copy = STATUS_COPY[cloud.status];
   let detail = copy.detail;
@@ -129,12 +131,16 @@ export function CloudStatusBadge() {
             <button className="btn btn-primary" type="button" onClick={() => void cloud.retry()}>Retry</button>
           ) : cloud.status === "connecting" || cloud.status === "synced" || cloud.status === "conflict" ? (
             <button className="btn btn-primary" type="button" onClick={() => void cloud.refresh()}>Check online copy</button>
+          ) : cloud.status === "offline" && navigator.onLine ? (
+            // Sign-in has not come back by itself. Everything here is saved, so starting again is safe.
+            <button className="btn btn-primary" type="button" onClick={() => window.location.reload()}>Reconnect</button>
           ) : undefined}
         >
           <div className="cloud-status-dialog-content">
             <p>{cloud.status === "offline" ? detail : cloud.error ?? detail}</p>
             {cloud.parked.length > 0 && <HeldChanges parked={cloud.parked} />}
             {cloud.lastSavedAt && <small>Last saved {new Date(cloud.lastSavedAt).toLocaleString()}</small>}
+            {opensOffline && <small>This device can open FairShare without internet. Version {__APP_BUILD__}</small>}
             <BackupPanel />
           </div>
         </Modal>
