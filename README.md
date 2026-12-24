@@ -12,6 +12,7 @@ This public repository contains synthetic people, groups, expenses, statements, 
 - Clerk accounts with restricted invitations and owner/member capabilities
 - Group-scoped snapshots and server-validated financial mutations
 - Account-scoped IndexedDB snapshots and an offline mutation outbox
+- Installs to the home screen and opens without internet
 - Equal, exact, percentage, share, and adjustment splits with exact cent totals
 - Eight-second expense Undo with audited inverse mutations after sync
 - Group discussion, expense comments, reactions, unread cursors, and free-tier safety caps
@@ -26,7 +27,7 @@ This public repository contains synthetic people, groups, expenses, statements, 
 | Framework | Vite, React, TypeScript, with Vercel Functions for the API |
 | Auth | Clerk, with authorized-party validation on every financial API |
 | Storage | Vercel Blob (private receipts), Upstash Redis / KV (social data) |
-| Offline | Account-scoped IndexedDB snapshots plus a mutation outbox |
+| Offline | A small service worker for the app itself, account-scoped IndexedDB snapshots, and a mutation outbox |
 | OCR | Tesseract, running entirely in the browser |
 | Money | Integer cents throughout — no floating-point arithmetic on balances |
 
@@ -48,6 +49,8 @@ Without `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (or the local `VITE_` compatibility 
 - `SPLITWISER_APP_URL`
 - `SPLITWISER_BLOB_READ_WRITE_TOKEN`
 - `KV_REST_API_URL` and `KV_REST_API_TOKEN` (Vercel Upstash integration)
+
+Optional, for turning something off in a hurry (see `HANDOFF.md`): `SPLITWISER_DIRECT_READS=1`, `SPLITWISER_MIN_BUILD` and `SPLITWISER_OFFLINE_APP=off`.
 
 The Blob token must belong to the replacement private store. The app intentionally does not fall back to legacy variables.
 Production uses only explicitly configured Clerk authorized-party origins. Deployment-protected previews also accept their own generated Vercel origin so isolated preview testing does not inherit production access.

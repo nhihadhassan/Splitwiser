@@ -7,6 +7,23 @@ const DATABASE_NAME = "splitwiser-private-v3";
 const STORE_NAME = "accounts";
 const accountWrites = new Map<string, Promise<void>>();
 
+const LAST_ACCOUNT_KEY = "fairshare:last-account";
+
+/** Whose saved ledger to open when sign-in cannot be reached. */
+export function lastAccount(): string | null {
+  try { return localStorage.getItem(LAST_ACCOUNT_KEY); } catch { return null; }
+}
+
+/** Null after a deliberate sign-out. */
+export function rememberAccount(accountId: string | null): void {
+  try {
+    if (accountId) localStorage.setItem(LAST_ACCOUNT_KEY, accountId);
+    else localStorage.removeItem(LAST_ACCOUNT_KEY);
+  } catch {
+    // Without it the app still works, but only opens with internet.
+  }
+}
+
 /** A change that was not applied, kept until the person decides what to do. */
 export interface ParkedChange {
   command: MutationCommand;
@@ -46,6 +63,8 @@ export interface OfflineAccountRecord {
   /** Stored under a key of its own, so older versions of the app leave it alone. */
   parked?: ParkedChange[];
   attempted?: string[];
+  /** Queued ids `state` already shows. The queue is stored first, so closing the app can leave it ahead. */
+  applied?: string[];
   session?: SessionProfile;
   /** Set only while `state` is exactly what the server sent for `revision`. */
   confirmed?: { at: number; updatedAt: string };

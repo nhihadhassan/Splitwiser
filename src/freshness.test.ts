@@ -215,3 +215,31 @@ describe("the monthly write allowance", () => {
     expect(await spendWrites("ledger")).toBe(true);
   });
 });
+
+describe("a minimum version", () => {
+  const saveFrom = (build?: string) => mutationsApi.fetch(new Request("https://app.example.test/api/mutations", {
+    method: "POST",
+    headers: { "x-account": OWNER, "content-type": "application/json", ...(build && { "X-FairShare-Build": build }) },
+    body: JSON.stringify({ id: `change-version-${build}`, baseRevision: 7, createdAt: Date.now(), mutation: newPerson(`person-${build}`) }),
+  }));
+  afterEach(() => { delete process.env.SPLITWISER_MIN_BUILD; });
+
+  it("stops older versions from saving, and tells phones on every check", async () => {
+    process.env.SPLITWISER_MIN_BUILD = "202701020900";
+    expect((await saveFrom()).status).toBe(426);
+    expect((await saveFrom("202701020859")).status).toBe(426);
+    expect(blob.memory.envelope!.revision).toBe(7);
+    expect((await saveFrom("202701020900")).status).toBe(200);
+    const full = await call(stateApi, SAM, "/api/state");
+    const quick = await call(stateApi, SAM, "/api/state?since=8");
+    expect(full.headers.get("X-FairShare-Minimum")).toBe("202701020900");
+    expect(await quick.json()).toEqual({ unchanged: true });
+    expect(quick.headers.get("X-FairShare-Minimum")).toBe("202701020900");
+  });
+
+  it.each([undefined, "", "soon", "-1"])("accepts every version when the setting is %s", async (setting) => {
+    if (setting !== undefined) process.env.SPLITWISER_MIN_BUILD = setting;
+    expect((await saveFrom()).status).toBe(200);
+    expect((await call(stateApi, SAM, "/api/state")).headers.has("X-FairShare-Minimum")).toBe(false);
+  });
+});

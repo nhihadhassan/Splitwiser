@@ -113,8 +113,9 @@ export function installBrowser() {
     HTMLIFrameElement: class {},
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
-    setTimeout: setTimeout.bind(globalThis),
-    clearTimeout: clearTimeout.bind(globalThis),
+    // Looked up on each call, so a test can swap in a clock it controls.
+    setTimeout: (handler: () => void, delay?: number) => setTimeout(handler, delay),
+    clearTimeout: (timer: number) => clearTimeout(timer),
   };
   document.defaultView = window;
   const navigator = { onLine: true };
@@ -123,6 +124,12 @@ export function installBrowser() {
   vi.stubGlobal("navigator", navigator);
   vi.stubGlobal("HTMLElement", FakeNode);
   vi.stubGlobal("indexedDB", database);
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => { kept.set(key, value); },
+    removeItem: (key: string) => { kept.delete(key); },
+  });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
   const all = (node: FakeNode): FakeNode[] => [node, ...node.childNodes.flatMap(all)];

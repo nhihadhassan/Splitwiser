@@ -260,6 +260,8 @@ type StoreProviderProps = {
   children: ReactNode;
   accountId: string;
   getToken?: TokenProvider;
+  /** False while the saved ledger is open but sign-in has not confirmed whose it is. Nothing is sent or fetched until then. */
+  signedIn?: boolean;
   /** Signs out and erases this account's data from the device. */
   onSignOut?: () => Promise<void>;
   localOnly?: boolean;
@@ -269,7 +271,7 @@ function isMutationAction(action: Action): action is FinancialMutation {
   return action.type !== "replace" && action.type !== "hydrate" && action.type !== "applyCommand";
 }
 
-export function StoreProvider({ children, accountId, getToken: sessionToken, onSignOut, localOnly = false }: StoreProviderProps) {
+export function StoreProvider({ children, accountId, getToken: sessionToken, signedIn = true, onSignOut, localOnly = false }: StoreProviderProps) {
   const getToken = useMemo(
     () => sessionToken ? tokenProviderFor(accountId, sessionToken) : undefined,
     [accountId, sessionToken],
@@ -296,6 +298,9 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
   const connection = useRef<AbortController | null>(null);
   const pulling = useRef<AbortSignal | null>(null);
   const undoTimer = useRef<number | null>(null);
+  const signedInRef = useRef(signedIn);
+  signedInRef.current = signedIn;
+  const canReachCloud = useCallback(() => navigator.onLine && signedInRef.current, []);
 
   useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => { sessionRef.current = session; }, [session]);
@@ -371,10 +376,11 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
     return known && known.state === shown && known.revision === cloudRevision.current ? known : null;
   }, []);
 
-  const saveSnapshot = useCallback((shown: AppState, activeSession: SessionProfile) => {
+  const saveSnapshot = useCallback((shown: AppState, activeSession: SessionProfile, outbox: MutationCommand[]) => {
     const known = confirmedFor(shown);
     void saveOfflineAccount({
       accountId, revision: cloudRevision.current, state: shown, session: activeSession, updatedAt: Date.now(),
+      applied: outbox.map((command) => command.id),
       ...(known && { confirmed: { at: known.at, updatedAt: known.updatedAt } }),
     }).catch(() => undefined);
   }, [accountId, confirmedFor]);
@@ -383,7 +389,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
   const pullFromCloud = useCallback(async ({ background = false, full = false } = {}) => {
     const signal = connection.current?.signal;
     if (localOnly || !getToken || !signal || signal.aborted || pulling.current === signal || flushing.current) return;
-    if (!navigator.onLine) {
+    if (!canReachCloud()) {
       setCloudStatus("offline");
       return;
     }
@@ -412,7 +418,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
       if (same && confirmedFor(stateRef.current)) {
         // Nothing to redraw, but the ten minutes start again.
         confirmed.current!.at = Date.now();
-        saveSnapshot(stateRef.current, sessionRef.current!);
+        saveSnapshot(stateRef.current, sessionRef.current!, []);
         return;
       }
       adoptSnapshot(snapshot);
@@ -421,7 +427,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
     } finally {
       if (pulling.current === signal) pulling.current = null;
     }
-  }, [adoptSnapshot, commitQueue, confirmedFor, getToken, handleCloudError, localOnly, saveSnapshot]);
+  }, [adoptSnapshot, canReachCloud, commitQueue, confirmedFor, getToken, handleCloudError, localOnly, saveSnapshot]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -434,13 +440,15 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
         if (cached) {
           cloudRevision.current = cached.revision;
           setMemory({ outbox: cached.outbox, parked: cached.parked ?? [], attempted: cached.attempted ?? [] });
+          const cachedSession = cachedSessionFor(cached, accountId);
           if (cached.state) {
-            const cachedState = normalizeState(cached.state);
+            const { applied } = cached;
+            const missing = applied && cachedSession ? cached.outbox.filter((command) => !applied.includes(command.id)) : [];
+            const cachedState = replayOfflineOutbox(normalizeState(cached.state), missing, cachedSession?.personId ?? "");
             stateRef.current = cachedState;
-            confirmed.current = cached.confirmed ? { ...cached.confirmed, state: cachedState, revision: cached.revision } : null;
+            confirmed.current = cached.confirmed && !missing.length ? { ...cached.confirmed, state: cachedState, revision: cached.revision } : null;
             rawDispatch({ type: "hydrate", state: cachedState });
           }
-          const cachedSession = cachedSessionFor(cached, accountId);
           if (cachedSession) {
             sessionRef.current = cachedSession;
             setSession(cachedSession);
@@ -455,6 +463,14 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
     })();
     return () => controller.abort();
   }, [accountId, localOnly, pullFromCloud, setMemory]);
+
+  // The saved ledger opened first and sign-in came back for the same account.
+  const wasSignedIn = useRef(signedIn);
+  useEffect(() => {
+    // Before the saved ledger has loaded, loading it ends with this same check.
+    if (signedIn && !wasSignedIn.current && bootstrapped) void pullFromCloud();
+    wasSignedIn.current = signedIn;
+  }, [bootstrapped, pullFromCloud, signedIn]);
 
   useEffect(() => {
     if (localOnly || !bootstrapped) return;
@@ -488,7 +504,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
   useEffect(() => {
     // The ref clears as soon as access is rejected, before this render's session does.
     if (localOnly || !bootstrapped || !session || !sessionRef.current) return;
-    saveSnapshot(state, session);
+    saveSnapshot(state, session, queue.outbox);
   }, [bootstrapped, localOnly, queue, saveSnapshot, session, state]);
 
   const flushOutbox = useCallback(async () => {
@@ -499,14 +515,14 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
       isFlushing: flushing.current,
       pendingCount: queueRef.current.outbox.length,
       hasSession: Boolean(sessionRef.current),
-    }) || !getToken || !signal || signal.aborted || !navigator.onLine) return;
+    }) || !getToken || !signal || signal.aborted || !canReachCloud()) return;
     flushing.current = true;
     setCloudStatus("saving");
     setCloudError(null);
     try {
       await flushQueue({
         aborted: () => signal.aborted,
-        online: () => navigator.onLine,
+        online: canReachCloud,
         pending: () => queueRef.current.outbox.length,
         revision: () => cloudRevision.current,
         setRevision: (revision) => { cloudRevision.current = revision; },
@@ -525,7 +541,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
         if (!signal.aborted) void pullFromCloud();
       }
     }
-  }, [adoptSnapshot, commitQueue, getToken, handleCloudError, localOnly, pullFromCloud]);
+  }, [adoptSnapshot, canReachCloud, commitQueue, getToken, handleCloudError, localOnly, pullFromCloud]);
 
   const autoFlushEnabled = shouldAutoFlushCloudQueue(cloudStatus);
 

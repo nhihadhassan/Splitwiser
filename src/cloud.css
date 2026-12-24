@@ -122,3 +122,20 @@
     padding: 0 9px;
   }
 }
+
+.install-steps {
+  display: grid;
+  gap: 14px;
+  line-height: 1.5;
+}
+
+.install-steps p,
+.install-steps ol {
+  margin: 0;
+}
+
+.install-steps ol {
+  display: grid;
+  gap: 10px;
+  padding-left: 22px;
+}

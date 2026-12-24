@@ -1,11 +1,12 @@
-import { ClerkProvider, SignIn, useAuth } from "@clerk/react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { ClerkProvider, SignIn, useAuth, useClerk } from "@clerk/react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { clearOfflineAccount, lockOfflineAccount } from "./offline";
+import { clearOfflineAccount, lastAccount, lockOfflineAccount, rememberAccount } from "./offline";
 import { StoreProvider, useStore } from "./store";
 import { Layout } from "./components/Layout";
 import { MovedNotice } from "./components/MovedNotice";
 import { SiteFooter } from "./components/SiteFooter";
+import { UpdateNotice } from "./components/UpdateNotice";
 import { Dashboard } from "./pages/Dashboard";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { PRODUCT_ROUTE_PATHS, resolveRouteTitle, type RouteTitleContext } from "./routing";
@@ -82,6 +83,7 @@ function AuthShell({ joining = false }: { joining?: boolean }) {
   return (
     <div className="auth-page">
       <main className="auth-shell">
+        <UpdateNotice />
         {/* An invitation is finished where it was opened; the notice follows once signed in. */}
         {!joining && <MovedNotice signedIn={false} />}
         <section className="auth-intro" aria-labelledby="auth-title">
@@ -116,46 +118,119 @@ function SignedOutRoutes() {
   );
 }
 
+/** How long to wait for sign-in before opening what is saved on the device. */
+const SIGN_IN_WAIT_MS = 3_000;
+const SIGN_IN_RETRY_MS = 5_000;
+
+/** The sign-in library gives up after one failed start. Start it again once there is internet. */
+function useSignInRetry(status: string | undefined) {
+  const clerk = useClerk();
+  useEffect(() => {
+    if (status !== "error") return;
+    let timer = 0;
+    let live = true;
+    const next = () => { timer = window.setTimeout(retry, SIGN_IN_RETRY_MS); };
+    const retry = async () => {
+      if (navigator.onLine) {
+        // Its loader otherwise waits on the script that already failed.
+        if (!("Clerk" in window)) document.querySelector("script[data-clerk-js-script]")?.remove();
+        document.querySelector("script[data-clerk-ui-script]")?.remove();
+        await (clerk as { getEntryChunks?: () => Promise<void> }).getEntryChunks?.();
+      }
+      if (live) next();
+    };
+    next();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [clerk, status]);
+}
+
 export function AuthenticatedProduct() {
   const { isLoaded, isSignedIn, userId, sessionId, getToken, signOut } = useAuth();
+  const { status } = useClerk();
+  const { pathname } = useLocation();
   const previousAccount = useRef<string | null>(null);
   const signingOut = useRef<string | null>(null);
   const loadingContext = useMemo<RouteTitleContext>(() => ({ authState: "loading" }), []);
+  const [gaveUp, setGaveUp] = useState(() => !navigator.onLine);
+  useSignInRetry(status);
+
+  const signedIn = Boolean(isLoaded && isSignedIn && userId);
+  // Without internet the library can say "signed out" just because it could not
+  // ask. Believing that would delete the saved ledger.
+  const signedOut = isLoaded && !signedIn && status !== "degraded";
+  const unsure = !signedIn && !signedOut;
 
   useEffect(() => {
-    if (userId) previousAccount.current = userId;
-    if (isLoaded && !isSignedIn && previousAccount.current) {
-      const accountId = previousAccount.current;
-      previousAccount.current = null;
-      // A session can also end by expiring. Only a sign-out chosen here may
-      // delete unsent changes; otherwise they wait for this account to return.
-      const forget = signingOut.current === accountId ? clearOfflineAccount : lockOfflineAccount;
-      void forget(accountId).catch(() => undefined);
+    if (!unsure || gaveUp) return;
+    if (status === "error" || status === "degraded") { setGaveUp(true); return; }
+    const giveUp = () => setGaveUp(true);
+    const timer = window.setTimeout(giveUp, SIGN_IN_WAIT_MS);
+    window.addEventListener("offline", giveUp);
+    return () => { window.clearTimeout(timer); window.removeEventListener("offline", giveUp); };
+  }, [gaveUp, status, unsure]);
+
+  useEffect(() => {
+    if (signedIn && userId) {
+      const last = lastAccount();
+      // Someone else signed in: hide the ledger that was here, keep its unsent changes.
+      if (last && last !== userId) void lockOfflineAccount(last).catch(() => undefined);
+      previousAccount.current = userId;
+      if (signingOut.current !== userId) rememberAccount(userId);
+      return;
     }
-  }, [isLoaded, isSignedIn, userId]);
+    if (!signedOut) return;
+    const accountId = previousAccount.current ?? lastAccount();
+    if (!accountId) return;
+    previousAccount.current = null;
+    // A session can also end by expiring. Only a sign-out chosen here may
+    // delete unsent changes; otherwise they wait for this account to return.
+    const forget = signingOut.current === accountId ? clearOfflineAccount : lockOfflineAccount;
+    void forget(accountId).catch(() => undefined);
+  }, [signedIn, signedOut, userId]);
 
   const signOutAndForget = useCallback(async () => {
     if (!userId) return;
     signingOut.current = userId;
     try {
       await signOut(sessionId ? { sessionId } : undefined);
+      rememberAccount(null);
       await clearOfflineAccount(userId).catch(() => undefined);
     } finally {
       signingOut.current = null;
     }
   }, [sessionId, signOut, userId]);
 
-  if (!isLoaded) {
+  const signedInRef = useRef(signedIn);
+  signedInRef.current = signedIn;
+  const getSessionToken = useCallback(async () => {
+    // Before sign-in has started, the library would leave this waiting forever.
+    if (!signedInRef.current) throw new Error("Connect to the internet to do this.");
+    return getToken();
+  }, [getToken]);
+
+  if (signedOut) return <SignedOutRoutes />;
+  // An invitation needs sign-in, so it never opens someone's saved ledger.
+  const accountId = signedIn ? userId : gaveUp && !/^\/join(?:\/|$)/.test(pathname) ? lastAccount() : null;
+  if (!accountId) {
     return (
       <>
         <DocumentTitle context={loadingContext} />
-        <main className="account-loading"><p>Opening FairShare…</p></main>
+        <main className="account-loading">
+          {gaveUp ? (
+            <>
+              <h1>Can’t reach sign-in yet</h1>
+              <p>Check your internet connection. FairShare opens without internet once you’ve signed in on this device.</p>
+              <div className="account-loading-actions">
+                <button className="btn btn-secondary" type="button" onClick={() => window.location.reload()}>Try again</button>
+              </div>
+            </>
+          ) : <p>Opening FairShare…</p>}
+        </main>
       </>
     );
   }
-  if (!isSignedIn || !userId) return <SignedOutRoutes />;
   return (
-    <StoreProvider key={userId} accountId={userId} getToken={getToken} onSignOut={signOutAndForget}>
+    <StoreProvider key={accountId} accountId={accountId} signedIn={signedIn} getToken={getSessionToken} onSignOut={signOutAndForget}>
       <ProductRoutes />
     </StoreProvider>
   );

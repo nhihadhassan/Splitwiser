@@ -22,6 +22,9 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - Redis failure cannot block financial reads or writes.
 - Phones ask `/api/state?since=<revision>`. Redis answers "unchanged" only when its latest announced revision equals one this account was checked against in the last 11 minutes. Every ledger write goes through `writeWorkspace`, which announces the new revision before saving, so a crash costs an extra read instead of hiding a change. Phones read everything again 10 minutes after their last full read.
 - A change made to the ledger outside the app (a restore, or disabling an account by hand) can take up to 11 minutes to reach phones. To make it immediate, set `SPLITWISER_DIRECT_READS=1` and redeploy. That setting also switches the quick check off if it ever misbehaves.
+- `/sw.js` keeps the app itself (never `/api`, sign-in or anyone's costs) on the device so it opens without internet. It is written after each build from `pwa/worker.js`. A new version waits until someone taps Update or closes the app, and a failed download keeps the working version. The old address and dev never register it.
+- When sign-in can't be reached within 3 seconds, the app opens the last account's saved ledger. Nothing is fetched or sent until sign-in confirms the same account. A "signed out" answer given while sign-in is `degraded` is not believed. If another account signs in, the earlier ledger is hidden and its unsent changes are kept. Invitation links never open a saved ledger.
+- Someone removed from the ledger can still see the last copy saved on their device until that device is online again.
 - Storage writes are counted over 30 days, because the free plan locks all storage at 2,000. Hourly backups stop at 1,400, photos at 1,700 and saving at 1,900. A change refused this way stays queued on the phone.
 - The first save of each hour keeps the ledger as it was before that hour in `private/backups/hour-<slot>.json`. There are 336 slots (14 days of hours). A slot is replaced when a change is made in that hour of a later round, so a copy lasts at least 14 days and longer in quiet periods. A backup that fails or takes over 4 seconds is logged and never blocks a save.
 - Backup downloads are for the owner only and leave out sign-in links.
@@ -54,6 +57,13 @@ The source tree contains synthetic fixtures only. Real production state must ent
 ## Operations
 
 Social writes stop before the Upstash free allowance is endangered. Receipt metadata and storage usage are enforced server-side. Production intentionally fails closed if Clerk or the replacement private Blob token is absent. Do not restore the former fixed-key endpoint.
+
+### Turning a bad release off
+
+Both settings need a redeploy to take effect.
+
+- `SPLITWISER_MIN_BUILD=<YYYYMMDDHHMM>` stops versions older than that UTC build number from saving. People are asked to update and their changes stay queued. The sync status shows each device's version. Never set it higher than the build being deployed, or nobody can save.
+- `SPLITWISER_OFFLINE_APP=off` publishes a worker that deletes the saved app from each device on its next online visit and removes itself. Saved ledgers and unsent changes stay. The app is then online-only.
 
 ## Restoring a backup
 
