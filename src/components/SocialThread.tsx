@@ -24,6 +24,7 @@ export function SocialThread({ groupId, scope, scopeId, readOnly = false }: Prop
   const [saving, setSaving] = useState(false);
   const [editingItem, setEditingItem] = useState<SocialItem | null>(null);
   const activeUntil = useRef(0);
+  const markedRead = useRef("");
 
   const refresh = useCallback(async () => {
     if (!getToken || !navigator.onLine || document.visibilityState !== "visible") {
@@ -36,7 +37,10 @@ export function SocialThread({ groupId, scope, scopeId, readOnly = false }: Prop
       setError(feed.message ?? null);
       setItems(feed.items);
       const latest = feed.items.reduce((value, item) => Math.max(value, item.createdAt), 0);
-      if (latest) void markSocialRead(getToken, groupId, latest).catch(() => undefined);
+      const mark = `${groupId}:${latest}`;
+      if (latest && mark !== markedRead.current) {
+        void markSocialRead(getToken, groupId, latest).then(() => { markedRead.current = mark; }).catch(() => undefined);
+      }
     } catch (reason) {
       setServiceReadOnly(true);
       setError(reason instanceof Error ? reason.message : "Discussion is temporarily read-only.");

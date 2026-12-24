@@ -27,6 +27,7 @@ vi.mock("@upstash/redis", () => ({
   },
 }));
 
+import { accessFor } from "../api/_lib/freshness.js";
 import { HttpError } from "../api/_lib/http.js";
 import { createSocial, deleteSocial, editSocial, listSocial, markSocialRead, reactToSocial } from "../api/_lib/social.js";
 
@@ -52,12 +53,12 @@ describe("Redis social integration", () => {
     const state = envelope();
     const item = await createSocial(state, sam, { groupId: "group-coast", scope: "group", scopeId: "group-coast", body: "Train leaves at nine" });
     await reactToSocial(state, jules, item.id, "👍");
-    const unread = await listSocial(state, jules, "group-coast");
+    const unread = await listSocial(accessFor(state, jules), "group-coast");
     expect(unread.items).toHaveLength(1);
     expect(unread.unread).toBe(1);
     expect(unread.items[0].reactions).toEqual([{ emoji: "👍", personIds: ["person-jules"] }]);
-    await markSocialRead(state, jules, "group-coast", Date.now());
-    expect((await listSocial(state, jules, "group-coast")).unread).toBe(0);
+    await markSocialRead(accessFor(state, jules), "group-coast", Date.now());
+    expect((await listSocial(accessFor(state, jules), "group-coast")).unread).toBe(0);
   });
 
   it("allows authors to edit and denies edits by another member", async () => {

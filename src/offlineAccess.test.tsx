@@ -112,6 +112,7 @@ beforeEach(() => {
       server.expenses.push({ ...command.mutation.expense, lastChangeId: command.id });
       server.revision += 1;
     }
+    if (path === `/api/state?since=${server.revision}`) return Response.json({ unchanged: true });
     return Response.json(snapshot(accountId));
   });
 });
@@ -444,5 +445,96 @@ describe("deliberate sign-out", () => {
     await click("Delete and sign out");
     expect(browser.text()).toContain("Could not sign out");
     expect(saved()?.outbox).toHaveLength(1);
+  });
+});
+
+describe("asking only for what is new", () => {
+  const reopen = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(browser.root);
+    server.requests = [];
+    await render();
+  };
+  const paths = () => server.requests.map((request) => request.path);
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("opens from the device when nothing changed", async () => {
+    signIn(ALEX);
+    await render();
+    const shown = store().state;
+    await reopen();
+    expect(paths()).toEqual(["/api/state?since=5"]);
+    expect(store().cloud).toMatchObject({ status: "synced", lastSavedAt: "2026-12-22T00:00:00.000Z", pendingCount: 0 });
+    const { people, groups, expenses, settlements } = shown;
+    expect(store().state).toMatchObject({ people, groups, expenses, settlements });
+  });
+
+  it("shows what someone else added since", async () => {
+    signIn(ALEX);
+    await render();
+    server.expenses.push({ ...seedState().expenses[0], id: "expense-theirs" });
+    server.revision += 1;
+    await reopen();
+    expect(paths()).toEqual(["/api/state?since=5"]);
+    expect(store().state.expenses.map((expense) => expense.id)).toContain("expense-theirs");
+  });
+
+  it("asks from the new revision after saving a change", async () => {
+    signIn(ALEX);
+    await render();
+    await addExpense();
+    await reopen();
+    expect(paths()).toEqual(["/api/state?since=6"]);
+    expect(store().state.expenses.map((expense) => expense.id)).toContain("expense-offline");
+  });
+
+  it("reads everything when the device holds unsent changes", async () => {
+    await queueOfflineExpense();
+    await reopen();
+    expect(paths()[0]).toBe("/api/state");
+    expect(server.expenses).toHaveLength(1);
+  });
+
+  it.each([["ten minutes later", 10 * 60_000], ["when the clock was moved back", -60_000]])("reads everything %s", async (_when, shift) => {
+    signIn(ALEX);
+    await render();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + shift });
+    await reopen();
+    expect(paths()).toEqual(["/api/state"]);
+  });
+
+  it("reads everything when the person asks for the online copy", async () => {
+    signIn(ALEX);
+    await render();
+    server.requests = [];
+    await act(async () => store().cloud.refresh());
+    await settle();
+    expect(paths()).toEqual(["/api/state"]);
+  });
+
+  it("still locks the ledger when access was removed", async () => {
+    signIn(ALEX);
+    await render();
+    server.reject = { status: 403, error: "This account no longer has access to FairShare." };
+    await reopen();
+    expect(browser.text()).not.toContain("LEDGER");
+    expect(saved()).toBeUndefined();
+  });
+
+  it("sends a change made while the check was still under way", async () => {
+    signIn(ALEX);
+    await render();
+    await act(async () => root.unmount());
+    root = createRoot(browser.root);
+    const answer = fetch;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => { if (path.includes("since")) await held; return answer(path, init); });
+    await render();
+    await addExpense();
+    release();
+    await settle();
+    expect(server.expenses.map((expense) => expense.id)).toEqual(["expense-offline"]);
+    expect(store().cloud).toMatchObject({ status: "synced", pendingCount: 0 });
   });
 });

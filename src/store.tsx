@@ -23,6 +23,7 @@ import type {
 import {
   CloudSyncError,
   loadAuthorizedState,
+  loadNewerState,
   sendMutation,
   tokenProviderFor,
   type TokenProvider,
@@ -185,6 +186,9 @@ function emptyState(): AppState {
   return normalizeState(seedState());
 }
 
+/** After this long the whole ledger is read again, whatever the quick check says. */
+const CONFIRMED_FOR_MS = 10 * 60 * 1000;
+
 const EMPTY_QUEUE: OfflineQueue = { outbox: [], parked: [], attempted: [] };
 
 export type CloudStatus = "local" | "offline" | "connecting" | "saving" | "synced" | "error" | "conflict";
@@ -235,6 +239,11 @@ export function canFlushCloudQueue(options: {
     && options.hasSession;
 }
 
+/** False until the ledger has been checked online. */
+export function hasReachedCloud(status: CloudStatus): boolean {
+  return status !== "local" && status !== "connecting" && status !== "offline";
+}
+
 export function shouldAutoFlushCloudQueue(status: CloudStatus): boolean {
   return status === "saving";
 }
@@ -280,6 +289,8 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
   const commits = useRef(0);
   const sessionRef = useRef(session);
   const cloudRevision = useRef(0);
+  /** The state exactly as the server last sent it. Any change made here replaces the state, which ends the match. */
+  const confirmed = useRef<{ state: AppState; revision: number; at: number; updatedAt: string } | null>(null);
   const flushing = useRef(false);
   const refreshAfterFlush = useRef(false);
   const connection = useRef<AbortController | null>(null);
@@ -334,6 +345,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
     sessionRef.current = snapshot.session;
     setSession(snapshot.session);
     stateRef.current = hydrated;
+    confirmed.current = pending.length ? null : { state: hydrated, revision: snapshot.revision, at: Date.now(), updatedAt: snapshot.updatedAt };
     rawDispatch({ type: "hydrate", state: hydrated });
     setLastSavedAt(snapshot.updatedAt);
     setCloudError(null);
@@ -354,7 +366,21 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
     setCloudStatus(navigator.onLine ? "error" : "offline");
   }, [accountId, commitQueue]);
 
-  const pullFromCloud = useCallback(async (background = false) => {
+  const confirmedFor = useCallback((shown: AppState) => {
+    const known = confirmed.current;
+    return known && known.state === shown && known.revision === cloudRevision.current ? known : null;
+  }, []);
+
+  const saveSnapshot = useCallback((shown: AppState, activeSession: SessionProfile) => {
+    const known = confirmedFor(shown);
+    void saveOfflineAccount({
+      accountId, revision: cloudRevision.current, state: shown, session: activeSession, updatedAt: Date.now(),
+      ...(known && { confirmed: { at: known.at, updatedAt: known.updatedAt } }),
+    }).catch(() => undefined);
+  }, [accountId, confirmedFor]);
+
+  /** `full` reads the whole ledger even if nothing seems to have changed. */
+  const pullFromCloud = useCallback(async ({ background = false, full = false } = {}) => {
     const signal = connection.current?.signal;
     if (localOnly || !getToken || !signal || signal.aborted || pulling.current === signal || flushing.current) return;
     if (!navigator.onLine) {
@@ -368,18 +394,34 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
       setCloudError(null);
     }
     try {
-      const snapshot = await loadAuthorizedState(getToken, signal);
+      const known = !full && sessionRef.current && !queueRef.current.outbox.length ? confirmedFor(stateRef.current) : null;
+      const age = known ? Date.now() - known.at : -1;
+      const snapshot = known && age >= 0 && age < CONFIRMED_FOR_MS
+        ? await loadNewerState(getToken, known.revision, signal)
+        : await loadAuthorizedState(getToken, signal);
       if (signal.aborted || flushing.current || cloudRevision.current !== startingRevision) return;
       await commitQueue({});
       if (signal.aborted || flushing.current || cloudRevision.current !== startingRevision) return;
-      if (background && sessionRef.current && !queueRef.current.outbox.length && snapshot.revision === cloudRevision.current) return;
+      if (!snapshot) {
+        setLastSavedAt(known!.updatedAt);
+        setCloudError(null);
+        setCloudStatus(queueRef.current.outbox.length ? "saving" : "synced");
+        return;
+      }
+      const same = background && sessionRef.current && !queueRef.current.outbox.length && snapshot.revision === cloudRevision.current;
+      if (same && confirmedFor(stateRef.current)) {
+        // Nothing to redraw, but the ten minutes start again.
+        confirmed.current!.at = Date.now();
+        saveSnapshot(stateRef.current, sessionRef.current!);
+        return;
+      }
       adoptSnapshot(snapshot);
     } catch (error) {
       if (!signal.aborted) handleCloudError(error);
     } finally {
       if (pulling.current === signal) pulling.current = null;
     }
-  }, [adoptSnapshot, commitQueue, getToken, handleCloudError, localOnly]);
+  }, [adoptSnapshot, commitQueue, confirmedFor, getToken, handleCloudError, localOnly, saveSnapshot]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -395,6 +437,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
           if (cached.state) {
             const cachedState = normalizeState(cached.state);
             stateRef.current = cachedState;
+            confirmed.current = cached.confirmed ? { ...cached.confirmed, state: cachedState, revision: cached.revision } : null;
             rawDispatch({ type: "hydrate", state: cachedState });
           }
           const cachedSession = cachedSessionFor(cached, accountId);
@@ -419,7 +462,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
       if (document.visibilityState !== "visible" || flushing.current) return;
       // Another window may have added, sent or held changes meanwhile.
       void commitQueue({}).then(() => {
-        if (cloudStatus === "synced" && !queueRef.current.outbox.length) void pullFromCloud(true);
+        if (cloudStatus === "synced" && !queueRef.current.outbox.length) void pullFromCloud({ background: true });
       });
     };
     const reconnect = () => {
@@ -445,8 +488,8 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
   useEffect(() => {
     // The ref clears as soon as access is rejected, before this render's session does.
     if (localOnly || !bootstrapped || !session || !sessionRef.current) return;
-    void saveOfflineAccount({ accountId, revision: cloudRevision.current, state, session, updatedAt: Date.now() }).catch(() => undefined);
-  }, [accountId, bootstrapped, localOnly, queue, session, state]);
+    saveSnapshot(state, session);
+  }, [bootstrapped, localOnly, queue, saveSnapshot, session, state]);
 
   const flushOutbox = useCallback(async () => {
     const signal = connection.current?.signal;
@@ -615,7 +658,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, onS
       queuedCount: queue.outbox.length,
       parked: queue.parked,
       retry: retryCloud,
-      refresh: () => pullFromCloud(false),
+      refresh: () => pullFromCloud({ full: true }),
       retryParked,
       discardParked,
     }),

@@ -31,6 +31,11 @@ export function loadSocial(getToken: TokenProvider, groupId: string, after = 0):
   return request(getToken, "GET", undefined, `?groupId=${encodeURIComponent(groupId)}&after=${after}`);
 }
 
+/** Messages from every group, in one request. */
+export function loadAllSocial(getToken: TokenProvider): Promise<SocialFeed> {
+  return request(getToken, "GET", undefined, "?all=1");
+}
+
 export function loadSocialUnreadSummary(getToken: TokenProvider): Promise<SocialUnreadSummary> {
   return request(getToken, "GET", undefined, "?summary=1");
 }

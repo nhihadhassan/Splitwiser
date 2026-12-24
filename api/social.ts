@@ -1,7 +1,8 @@
 import type { Reaction } from "../src/types.js";
 import { requireAccountId } from "./_lib/auth.js";
+import { currentAccess, recordAccess, type CheckedAccess } from "./_lib/freshness.js";
 import { errorResponse, HttpError, json, methodNotAllowed, readJson } from "./_lib/http.js";
-import { createSocial, deleteSocial, editSocial, listSocial, markSocialRead, reactToSocial, unreadSocialSummary } from "./_lib/social.js";
+import { createSocial, deleteSocial, editSocial, listAllSocial, listSocial, markSocialRead, reactToSocial, unreadSocialSummary } from "./_lib/social.js";
 import { resolveWorkspaceSession } from "./_lib/workspace.js";
 
 type SocialBody = {
@@ -15,19 +16,28 @@ type SocialBody = {
   cursor?: number;
 };
 
+/** An open chat asks every few seconds, so the ledger is only read when it may have changed. */
+async function readerAccess(accountId: string): Promise<CheckedAccess> {
+  const checked = await currentAccess(accountId);
+  if (checked) return checked;
+  const { envelope, session } = await resolveWorkspaceSession(accountId);
+  return recordAccess(envelope, session);
+}
+
 export default {
   async fetch(request: Request): Promise<Response> {
     if (!["GET", "POST", "PATCH", "DELETE"].includes(request.method)) return methodNotAllowed(["GET", "POST", "PATCH", "DELETE"]);
     try {
       const accountId = await requireAccountId(request);
-      const { envelope, session } = await resolveWorkspaceSession(accountId);
       if (request.method === "GET") {
+        const access = await readerAccess(accountId);
         const url = new URL(request.url);
-        if (url.searchParams.get("summary") === "1") return json(await unreadSocialSummary(envelope, session));
+        if (url.searchParams.get("summary") === "1") return json(await unreadSocialSummary(access));
+        const all = url.searchParams.get("all") === "1";
         const groupId = url.searchParams.get("groupId")?.trim();
-        if (!groupId) throw new HttpError(400, "A group is required.");
+        if (!groupId && !all) throw new HttpError(400, "A group is required.");
         try {
-          return json(await listSocial(envelope, session, groupId, Number(url.searchParams.get("after") ?? 0)));
+          return json(groupId ? await listSocial(access, groupId, Number(url.searchParams.get("after") ?? 0)) : await listAllSocial(access));
         } catch (error) {
           if (error instanceof HttpError && error.status !== 503) throw error;
           return json({ items: [], unread: 0, readOnly: true, message: "Discussion is temporarily read-only." });
@@ -36,9 +46,10 @@ export default {
       const body = await readJson<SocialBody>(request, 24_000);
       if (request.method === "POST" && body.action === "read") {
         if (!body.groupId) throw new HttpError(400, "A group is required.");
-        await markSocialRead(envelope, session, body.groupId, Number(body.cursor ?? Date.now()));
+        await markSocialRead(await readerAccess(accountId), body.groupId, Number(body.cursor ?? Date.now()));
         return json({ ok: true });
       }
+      const { envelope, session } = await resolveWorkspaceSession(accountId);
       if (request.method === "POST" && body.action === "react") {
         if (!body.id || !body.emoji) throw new HttpError(400, "A message and reaction are required.");
         return json(await reactToSocial(envelope, session, body.id, body.emoji));
