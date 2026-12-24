@@ -1,7 +1,8 @@
 {
-  "name": "splitwiser",
+  "name": "fairshare",
   "private": true,
   "version": "1.0.0",
+  "license": "MIT",
   "description": "A private invitation-only shared-expense ledger",
   "type": "module",
   "scripts": {
