@@ -14,6 +14,7 @@ import type {
   StatementTransaction,
 } from "./types.js";
 import { splitByWeights, splitEqually } from "./utils/money.js";
+import { cardRate, hasOriginalSplits, isForeign, splitsFromOriginals } from "./utils/currency.js";
 
 export const RECONCILIATION_SCHEMA_VERSION = 2 as const;
 export const SUGGESTION_ROUNDING_INCREMENT_CENTS = 50;
@@ -198,12 +199,20 @@ function transaction(
   };
 }
 
+/** A foreign cost with a rate behind it, so its original amount beats anything guessed from notes. */
+function hasRealOriginal(expense: Expense): boolean {
+  return isForeign(expense) && Boolean(expense.originalAmountMinor) && Boolean(expense.fx) && expense.fx!.source !== "identity";
+}
+
 function leftTransaction(expense: Expense, tripId: ReconciliationTripId, status: ReconciliationQueue): ReconciliationTransaction {
   const original = expense.notes?.match(/(?:CA\$|CAD |PEN |USD )([\d,]+(?:\.\d+)?)/i);
-  const currency = expense.notes?.includes("PEN ") ? "PEN" : expense.notes?.includes("USD ") ? "USD" : "CAD";
-  const originalAmountCents = original
-    ? Math.round(Number(original[1].replace(/,/g, "")) * 100)
-    : expense.amount;
+  const recorded = hasRealOriginal(expense);
+  const currency = recorded ? expense.originalCurrency!
+    : expense.notes?.includes("PEN ") ? "PEN" : expense.notes?.includes("USD ") ? "USD" : "CAD";
+  const originalAmountCents = recorded ? expense.originalAmountMinor!
+    : original
+      ? Math.round(Number(original[1].replace(/,/g, "")) * 100)
+      : expense.amount;
   return transaction({
     id: `wl:${tripId}:${expense.id}`,
     sourceId: `ledger-${tripId}`,
@@ -286,6 +295,16 @@ function reconciliationTripForGroup(
 }
 
 export function resizeExpenseAmount(expense: Expense, amount: number): Expense {
+  // A new home amount for a cost entered abroad is what was really charged: the originals stand.
+  if (isForeign(expense) && hasOriginalSplits(expense) && expense.originalAmountMinor && Number.isSafeInteger(amount) && amount > 0) {
+    if (amount === expense.amount) return expense;
+    return {
+      ...expense,
+      amount,
+      fx: { rate: cardRate(expense.originalAmountMinor, amount), rateDate: expense.date, source: "card" },
+      splits: splitsFromOriginals(amount, expense.splits),
+    };
+  }
   const owes = expense.splitMethod === "equally"
     ? splitEqually(amount, expense.splits.length)
     : splitByWeights(amount, expense.splits.map((split) => split.owes));
@@ -411,14 +430,19 @@ export function syncExpenseToReconciliation(
   if (transaction.tripId !== tripId) {
     return syncExpenseToReconciliation(removeExpenseFromReconciliation(state, expense.id), expense);
   }
-  const originalAmountCents = transaction.currency === "CAD"
-    ? expense.amount
-    : transaction.originalAmountCents;
+  const previous = expenses.find((item) => item.id === expense.id);
+  // Follow the cost's own currency, including when it has just stopped being a foreign one.
+  const rebuilt = hasRealOriginal(expense) || (previous && hasRealOriginal(previous))
+    ? leftTransaction(expense, tripId, transaction.status)
+    : null;
+  const originalAmountCents = rebuilt?.originalAmountCents
+    ?? (transaction.currency === "CAD" ? expense.amount : transaction.originalAmountCents);
   const workspace = updateReconciliationTransaction(state.workspace, transaction.id, {
     date: expense.date,
     postedDate: expense.date,
     description: expense.description,
     category: expense.category,
+    ...(rebuilt && { currency: rebuilt.currency }),
     originalAmountCents,
     postedCadCents: expense.amount,
     notes: expense.notes,

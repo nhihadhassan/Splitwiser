@@ -12,7 +12,7 @@ import {
   syncExpenseToReconciliation,
   tripIdForGroup,
 } from "./reconciliation.js";
-import { identityFx, normalizedCurrency } from "./utils/currency.js";
+import { convertMinor, hasOriginalSplits, identityFx, normalizedCurrency } from "./utils/currency.js";
 import { buildLedger, rawDebts, simplifyDebts } from "./utils/balances.js";
 import { isValidCalendarDate } from "./utils/dates.js";
 
@@ -108,6 +108,45 @@ function validateExpenseReferences(state: AppState, expense: Expense): void {
   }
   if (expense.originalAmountMinor != null && (!Number.isInteger(expense.originalAmountMinor) || expense.originalAmountMinor <= 0)) throw new Error("Original amount must be a positive number of minor units.");
   if (expense.fx && !/^\d+(?:\.\d+)?$/.test(expense.fx.rate)) throw new Error("Expense FX rate is invalid.");
+}
+
+/** Shares typed in another currency must agree with the rate, the total and the home-currency shares. */
+function validateOriginalSplits(submitted: Expense, home: string, original: string, originalTotal: number, previous?: Expense): void {
+  const present = hasOriginalSplits(submitted);
+  if (original === home) {
+    if (present) throw new Error(`Shares in another currency don't belong on a cost entered in ${home}.`);
+    return;
+  }
+  if (!present) {
+    // An app opened before this change would save new CAD shares beside the old original ones.
+    if (previous && hasOriginalSplits(previous)) throw new Error("This cost was entered in another currency. Reload the app to edit it.");
+    return;
+  }
+  const valid = (value: number | undefined) => Number.isSafeInteger(value) && value! >= 0;
+  if (!submitted.splits.every((split) => valid(split.owesOriginal) && valid(split.paidOriginal))) {
+    throw new Error(`Every share needs its amount in ${original}.`);
+  }
+  for (const key of ["owesOriginal", "paidOriginal"] as const) {
+    if (submitted.splits.reduce((sum, split) => sum + split[key]!, 0) !== originalTotal) throw new Error(`The ${original} shares don't add up to the total.`);
+  }
+  if (!submitted.fx || submitted.fx.source === "identity") throw new Error(`This cost needs an exchange rate from ${original} to ${home}.`);
+  if (convertMinor(originalTotal, submitted.fx) !== submitted.amount) throw new Error(`The exchange rate and the ${home} total don't match.`);
+  const total = BigInt(originalTotal);
+  const proportional = (share: number, originalShare: number) => {
+    const gap = BigInt(share) * total - BigInt(submitted.amount) * BigInt(originalShare);
+    return (gap < 0n ? -gap : gap) < total;
+  };
+  if (!submitted.splits.every((split) => proportional(split.owes, split.owesOriginal!) && proportional(split.paid, split.paidOriginal!))) {
+    throw new Error(`The ${home} shares don't match the ${original} shares.`);
+  }
+}
+
+/** `kept` is the earlier version, when its original amount and rate still apply. */
+function resolveCurrencies(state: AppState, expense: Expense, previous: Expense) {
+  const homeCurrency = normalizedCurrency(expense.homeCurrency ?? previous.homeCurrency ?? state.defaultCurrency);
+  const originalCurrency = normalizedCurrency(expense.originalCurrency ?? previous.originalCurrency ?? homeCurrency);
+  const kept = originalCurrency === normalizedCurrency(previous.originalCurrency ?? homeCurrency) ? previous : undefined;
+  return { homeCurrency, originalCurrency, kept };
 }
 
 function validateSettlementReferences(state: AppState, fromId: string, toId: string, groupId: string | null): void {
@@ -225,6 +264,7 @@ export function applyFinancialMutation(
       const groupCurrency = mutation.expense.groupId ? state.groups.find((group) => group.id === mutation.expense.groupId)?.homeCurrency : state.defaultCurrency;
       const homeCurrency = normalizedCurrency(mutation.expense.homeCurrency ?? groupCurrency);
       const originalCurrency = normalizedCurrency(mutation.expense.originalCurrency ?? homeCurrency);
+      validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, mutation.expense.originalAmountMinor ?? mutation.expense.amount);
       const expense = stamped({ ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor: mutation.expense.originalAmountMinor ?? mutation.expense.amount, fx: mutation.expense.fx ?? identityFx(originalCurrency, mutation.expense.date), createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }, changeId);
       next = {
         ...state,
@@ -238,7 +278,15 @@ export function applyFinancialMutation(
       validateExpenseReferences(state, mutation.expense);
       const previous = state.expenses.find((expense) => expense.id === mutation.expense.id);
       if (!previous) throw new Error("Expense not found.");
-      const expense = { ...mutation.expense, homeCurrency: mutation.expense.homeCurrency ?? previous.homeCurrency ?? normalizedCurrency(state.defaultCurrency), originalCurrency: mutation.expense.originalCurrency ?? previous.originalCurrency ?? normalizedCurrency(state.defaultCurrency), originalAmountMinor: mutation.expense.originalAmountMinor ?? previous.originalAmountMinor ?? mutation.expense.amount, fx: mutation.expense.fx ?? previous.fx ?? identityFx(normalizedCurrency(mutation.expense.originalCurrency ?? previous.originalCurrency), mutation.expense.date), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now };
+      const { homeCurrency, originalCurrency, kept } = resolveCurrencies(state, mutation.expense, previous);
+      // Back in the home currency, no earlier rate or original amount may linger.
+      const identity = originalCurrency === homeCurrency;
+      const originalAmountMinor = identity ? mutation.expense.amount : mutation.expense.originalAmountMinor ?? kept?.originalAmountMinor ?? mutation.expense.amount;
+      const fx = identity
+        ? mutation.expense.fx?.source === "identity" ? mutation.expense.fx : identityFx(originalCurrency, mutation.expense.date)
+        : mutation.expense.fx ?? kept?.fx ?? identityFx(originalCurrency, mutation.expense.date);
+      validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, originalAmountMinor, previous);
+      const expense = { ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor, fx, createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now };
       const saved = stamped(expense, changeId, previous);
       next = {
         ...state,
@@ -252,6 +300,8 @@ export function applyFinancialMutation(
       validateExpenseReferences(state, mutation.expense);
       const previous = state.expenses.find((expense) => expense.id === mutation.expense.id);
       if (!previous) throw new Error("Expense not found.");
+      const { homeCurrency, originalCurrency, kept } = resolveCurrencies(state, mutation.expense, previous);
+      validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, mutation.expense.originalAmountMinor ?? kept?.originalAmountMinor ?? mutation.expense.amount, previous);
       const expense = stamped({ ...mutation.expense, createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now }, changeId, previous);
       next = {
         ...state,

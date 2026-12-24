@@ -10,7 +10,7 @@ export type CurrencyCode = string;
 export interface FxSnapshot {
   rate: string;
   rateDate: string;
-  source: "identity" | "frankfurter" | "manual";
+  source: "identity" | "frankfurter" | "manual" | "card";
   fetchedAt?: string;
 }
 
@@ -112,6 +112,9 @@ export interface ExpenseSplit {
   owes: number;
   /** amount this person paid, in cents */
   paid: number;
+  /** The same two amounts in minor units of the cost's originalCurrency. Only on foreign-currency costs. */
+  owesOriginal?: number;
+  paidOriginal?: number;
 }
 
 export type ExpenseCategory =

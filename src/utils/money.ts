@@ -1,12 +1,12 @@
 /** All amounts are stored as integer cents. */
+import { currencyPrefix } from "./currency.js";
 
 export function formatMoney(cents: number, currency = "CAD"): string {
   const sign = cents < 0 ? "-" : "";
   const abs = Math.abs(cents);
   const dollars = Math.floor(abs / 100);
   const rem = abs % 100;
-  const unit = currency === "CAD" ? "$" : `${currency} `;
-  return `${sign}${unit}${dollars.toLocaleString("en-US")}.${rem.toString().padStart(2, "0")}`;
+  return `${sign}${currencyPrefix(currency)}${dollars.toLocaleString("en-US")}.${rem.toString().padStart(2, "0")}`;
 }
 
 /** Optional currency sign around a typed amount. */

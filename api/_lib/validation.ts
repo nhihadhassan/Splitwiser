@@ -103,6 +103,8 @@ function expense(value: unknown): void {
     required(split.personId, "participant");
     number(split.owes, "share");
     number(split.paid, "payment");
+    optional(split.owesOriginal, "original share", number);
+    optional(split.paidOriginal, "original payment", number);
   });
   number(item.createdAt, "created time");
   optional(item.notes, "notes", (v, f) => text(v, f, 10_000));
@@ -113,7 +115,7 @@ function expense(value: unknown): void {
     const fx = object(v, f);
     text(fx.rate, f, 64);
     text(fx.rateDate, f, 40);
-    text(fx.source, f, 32);
+    optional(fx.source, f, (source, name) => check(["identity", "frankfurter", "manual", "card"].includes(source as string), name));
   });
   optional(item.receipt, "receipt", receipt);
   optional(item.receiptAllocation, "receipt allocation", receiptAllocation);

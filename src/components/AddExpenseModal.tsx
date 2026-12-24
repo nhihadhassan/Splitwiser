@@ -1,9 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { Expense, ReceiptAttachment, SplitMethod } from "../types";
+import type { Expense, ExpenseSplit, FxSnapshot, ReceiptAttachment, SplitMethod } from "../types";
 import { uid, useStore } from "../store";
 import { centsToInput, formatMoney, parseMoney, percentageInputsFromAmounts, splitByWeights, splitEqually } from "../utils/money";
 import { CATEGORIES, CATEGORY_META, normalizeExpenseCategory, type SelectableExpenseCategory } from "../utils/categories";
-import { expenseCurrency, groupCurrency } from "../utils/currency";
+import {
+  cardRate, convertMinor, currencyPrefix, ENTRY_CURRENCIES, expenseCurrency, formatRate, groupCurrency,
+  hasOriginalSplits, identityFx, isForeign, normalizedCurrency, parseRate, rateSource, shareProportionally, splitsFromOriginals,
+} from "../utils/currency";
+import { useRate } from "../fx";
 import { CategoryIcon } from "./Icons";
 import { today } from "../utils/dates";
 import { Modal } from "./Modal";
@@ -33,6 +37,15 @@ export interface AddExpenseModalProps {
   expense?: Expense;
 }
 
+/** null when the result is too large to hold as cents. */
+function toHome(amount: number, fx: FxSnapshot): number | null {
+  try {
+    return convertMinor(amount, fx);
+  } catch {
+    return null;
+  }
+}
+
 export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpenseModalProps) {
   const { state, dispatch, peopleById, currentPersonId, getToken, session } = useStore();
   const fieldId = useId();
@@ -45,8 +58,18 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     .sort((a, b) => b.createdAt - a.createdAt)
     .find((item) => item.splitMethod === "equally" || item.splitMethod === "percentage" || item.splitMethod === "shares");
 
+  // Set when this cost was entered abroad with its shares; its form then speaks that currency.
+  const originals = expense && isForeign(expense) && hasOriginalSplits(expense) ? expense : undefined;
+  const expenseHome = expense && expenseCurrency(state, expense);
+
   const [description, setDescription] = useState(expense?.description ?? "");
-  const [amountText, setAmountText] = useState(expense ? centsToInput(expense.amount) : "");
+  const [amountText, setAmountText] = useState(expense ? centsToInput(originals?.originalAmountMinor ?? expense.amount) : "");
+  const [chosenCurrency, setChosenCurrency] = useState<string | null>(null);
+  // null until the person picks a way to set the rate themselves.
+  const [chosenRateMode, setRateMode] = useState<"auto" | "card" | "manual" | null>(null);
+  const [cardText, setCardText] = useState<string | null>(null);
+  const [rateText, setRateText] = useState("");
+  const [service, setService] = useState(false);
   const [category, setCategory] = useState<SelectableExpenseCategory>(
     () => normalizeExpenseCategory(expense?.category ?? "other", expense?.description),
   );
@@ -63,7 +86,10 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     },
   );
   const [paidAmounts, setPaidAmounts] = useState(() => Object.fromEntries(
-    expense?.splits.map((split) => [split.personId, split.paid ? centsToInput(split.paid) : ""]) ?? [],
+    expense?.splits.map((split) => {
+      const paid = originals ? split.paidOriginal : split.paid;
+      return [split.personId, paid ? centsToInput(paid) : ""];
+    }) ?? [],
   ));
   const [method, setMethod] = useState<SplitMethod>(expense?.splitMethod === "adjustment" ? "exact" : expense?.splitMethod ?? splitTemplate?.splitMethod ?? "equally");
   const [splitEdited, setSplitEdited] = useState(false);
@@ -102,22 +128,49 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   function initFromExpense(forMethod: SplitMethod): Record<string, string> {
     const result: Record<string, string> = {};
     if (splitTemplate && (splitTemplate.splitMethod === forMethod || (splitTemplate.splitMethod === "adjustment" && forMethod === "exact"))) {
+      const abroad = isForeign(splitTemplate) && hasOriginalSplits(splitTemplate);
+      const amounts = splitTemplate.splits.map((split) => (abroad ? split.owesOriginal! : split.owes));
       const percentageInputs = forMethod === "percentage"
-        ? percentageInputsFromAmounts(splitTemplate.splits.map((split) => split.owes), splitTemplate.amount)
+        ? percentageInputsFromAmounts(amounts, abroad ? splitTemplate.originalAmountMinor! : splitTemplate.amount)
         : [];
       for (const [index, s] of splitTemplate.splits.entries()) {
-        if (forMethod === "exact") result[s.personId] = centsToInput(s.owes);
+        if (forMethod === "exact") result[s.personId] = centsToInput(amounts[index]);
         else if (forMethod === "percentage") result[s.personId] = percentageInputs[index] ?? "0";
-        else result[s.personId] = String(s.owes);
+        else result[s.personId] = String(amounts[index]);
       }
     }
     return result;
   }
 
+  function homeCurrency(groupId: string): string {
+    return expense && expense.groupId === (groupId || null)
+      ? expenseCurrency(state, expense)
+      : groupCurrency(state.defaultCurrency, state.groups.find((g) => g.id === groupId));
+  }
+
   const group = state.groups.find((g) => g.id === selectedGroupId) ?? null;
-  const currency = expense && expense.groupId === (selectedGroupId || null)
-    ? expenseCurrency(state, expense)
-    : groupCurrency(state.defaultCurrency, group ?? undefined);
+  const home = homeCurrency(selectedGroupId);
+  const currencies = [...new Set([home, ...ENTRY_CURRENCIES, ...(expense?.originalCurrency ? [normalizedCurrency(expense.originalCurrency)] : [])])];
+
+  /** A new cost starts in the currency of the last one here, preferring the person's own. */
+  function defaultCurrency(groupId: string): string {
+    if (expense) return originals ? normalizedCurrency(originals.originalCurrency) : homeCurrency(groupId);
+    const here = state.expenses.filter((item) => item.groupId === (groupId || null)).sort((a, b) => b.createdAt - a.createdAt);
+    const last = here.find((item) => item.createdBy === currentPersonId) ?? here[0];
+    const recent = last?.originalCurrency && normalizedCurrency(last.originalCurrency);
+    return recent && ENTRY_CURRENCIES.includes(recent) ? recent : homeCurrency(groupId);
+  }
+  // Settled once: a cost arriving from someone else must not change what a typed amount means.
+  const [startCurrency, setStartCurrency] = useState(() => defaultCurrency(selectedGroupId));
+  const currency = chosenCurrency ?? startCurrency;
+  const foreign = currency !== home;
+
+  // The saved rate only belongs to the pair it was saved for.
+  const savedPair = Boolean(originals && currency === normalizedCurrency(originals.originalCurrency) && home === expenseHome);
+  const keptRate = savedPair ? originals?.fx : undefined;
+  const rateMode = chosenRateMode ?? (keptRate ? (keptRate.source === "card" ? "card" : "saved") : "auto");
+  const chargedText = cardText ?? (keptRate?.source === "card" ? centsToInput(originals!.amount) : "");
+  const auto = useRate(currency, home, date, foreign && rateMode === "auto");
 
   // people eligible to participate: group members, or (me + all friends) outside a group
   const candidates = useMemo(() => {
@@ -126,16 +179,40 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   }, [group, state.people, peopleById]);
 
   const activeIds = candidates.map((p) => p.id).filter((id) => participants.has(id));
-  const amount = parseMoney(amountText);
+  // `entered` is what was typed; `amount` adds the service charge. Both are in the chosen currency.
+  const entered = parseMoney(amountText);
+  const withService = service && currency === "BRL";
+  const amount = withService ? entered + Math.floor((entered + 5) / 10) : entered;
   const amountValid = Number.isSafeInteger(amount) && amount > 0;
-  const keepOwedShares = Boolean(expense && !splitEdited && expense.amount === amount
+
+  const charged = parseMoney(chargedText);
+  const typedRate = parseRate(rateText);
+  const fx = ((): FxSnapshot | null => {
+    if (!foreign || !amountValid) return null;
+    if (rateMode === "saved") return keptRate ?? null;
+    if (rateMode === "manual") return typedRate ? { rate: typedRate, rateDate: date, source: "manual" } : null;
+    if (rateMode === "card") {
+      if (!(charged > 0)) return null;
+      const unchanged = keptRate?.source === "card" && amount === originals!.originalAmountMinor && charged === originals!.amount;
+      return unchanged ? keptRate : { rate: cardRate(amount, charged), rateDate: date, source: "card" };
+    }
+    return auto.status === "ready" || auto.status === "last-known" ? auto.fx : null;
+  })();
+  const homeAmount = fx && amountValid ? toHome(amount, fx) : null;
+
+  // Saved shares can be reused only if read in the currency they are compared in.
+  const originalUnit = Boolean(originals && currency === normalizedCurrency(originals.originalCurrency));
+  const basis = originalUnit
+    ? { total: originals!.originalAmountMinor, owes: (split: ExpenseSplit) => split.owesOriginal! }
+    : { total: expense?.amount, owes: (split: ExpenseSplit) => split.owes };
+  const keepOwedShares = Boolean(expense && !splitEdited && basis.total === amount
     && expense.splits.length === activeIds.length
     && expense.splits.every((split) => activeIds.includes(split.personId)));
 
   // computed owes per participant for the current method
   const owes = useMemo(() => {
     if (!amountValid) return null;
-    if (keepOwedShares && expense) return new Map(expense.splits.map((split) => [split.personId, split.owes]));
+    if (keepOwedShares && expense) return new Map(expense.splits.map((split) => [split.personId, basis.owes(split)]));
     const map = new Map<string, number>();
     if (method === "equally") {
       const parts = splitEqually(amount, activeIds.length);
@@ -150,7 +227,10 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
         map.set(id, cents);
         sum += cents;
       }
-      return sum === amount ? map : null;
+      if (sum !== entered) return null;
+      // Service is shared in the same proportion as what each person had.
+      const shared = shareProportionally(amount, activeIds.map((id) => map.get(id)!));
+      return new Map(activeIds.map((id, i) => [id, shared[i]]));
     }
     if (method === "percentage") {
       const weights: number[] = [];
@@ -177,7 +257,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     const parts = splitByWeights(amount, weights);
     activeIds.forEach((id, i) => map.set(id, parts[i]));
     return map;
-  }, [method, amount, amountValid, activeIds, exact, percent, shares, expense, keepOwedShares]);
+  }, [method, amount, entered, amountValid, activeIds, exact, percent, shares, expense, keepOwedShares, originalUnit]);
 
   const exactSum = activeIds.reduce((sum, id) => {
     const cents = parseMoney(exact[id] ?? "");
@@ -201,8 +281,17 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     });
   }
 
+  /** A different currency or group needs its own rate. */
+  function resetRate() {
+    setRateMode(null);
+    setCardText(null);
+    setRateText("");
+  }
+
   function changeGroup(nextGroupId: string) {
     setSelectedGroupId(nextGroupId);
+    if (expense || !amountText.trim()) setStartCurrency(defaultCurrency(nextGroupId));
+    resetRate();
     const nextGroup = state.groups.find((g) => g.id === nextGroupId);
     if (nextGroup) {
       setParticipants(new Set(nextGroup.memberIds));
@@ -251,7 +340,11 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   function useReceiptDetails() {
     if (!receiptResult) return;
     if (receiptResult.merchant) setDescription(receiptResult.merchant);
-    if (receiptResult.totalCents) setAmountText(centsToInput(receiptResult.totalCents));
+    if (receiptResult.totalCents) {
+      setAmountText(centsToInput(receiptResult.totalCents));
+      // A receipt total already includes any service charge.
+      setService(false);
+    }
     if (receiptResult.date) setDate(receiptResult.date);
     if (receiptResult.merchant) {
       setCategory(normalizeExpenseCategory("other", receiptResult.merchant));
@@ -302,12 +395,18 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     if (payerId && !activeIds.includes(payerId)) return setError("The payer must be one of the participants.");
     const paid = activeIds.map((id) => payerId ? (id === payerId ? amount : 0) : parseMoney(paidAmounts[id]?.trim() || "0"));
     if (paid.some((part) => !Number.isSafeInteger(part)) || paid.reduce((total, part) => total + part, 0) !== amount) {
-      return setError("The amounts paid must add up to the expense total.");
+      return setError(withService ? `The amounts paid must add up to ${formatMoney(amount, currency)}, including service.` : "The amounts paid must add up to the expense total.");
     }
     if (!owes) {
       if (method === "exact") return setError("The exact amounts must add up to the total.");
       if (method === "percentage") return setError("The percentages must add up to 100%.");
       return setError("Enter a valid split.");
+    }
+    if (foreign) {
+      if (!fx && rateMode === "auto" && auto.status === "loading") return setError("Still getting the rate. Try Save again in a moment.");
+      if (!fx) return setError("We need a rate. Type what your card charged, or type the rate.");
+      if (homeAmount === null) return setError("This amount is too large.");
+      if (homeAmount === 0) return setError(`That comes to less than one cent in ${home}.`);
     }
     saveInProgress.current = true;
     setSaving(true);
@@ -315,27 +414,43 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     expenseId.current ||= uid();
     try {
       const receipt = await uploadReceipt();
+      const typed = activeIds.map((personId, index) => ({ personId, owes: owes.get(personId) ?? 0, paid: paid[index] }));
+      let money: Partial<Expense> & Pick<Expense, "amount" | "splits">;
+      if (foreign) {
+        const abroad = typed.map((split) => ({ personId: split.personId, owesOriginal: split.owes, paidOriginal: split.paid }));
+        // Nothing about the split or the total changed: keep the saved cents exactly.
+        const same = savedPair && homeAmount === originals!.amount && originals!.splits.length === abroad.length
+          && abroad.every((split) => originals!.splits.some((saved) => saved.personId === split.personId
+            && saved.owesOriginal === split.owesOriginal && saved.paidOriginal === split.paidOriginal));
+        money = {
+          amount: homeAmount!,
+          originalCurrency: currency,
+          originalAmountMinor: amount,
+          fx: fx!,
+          splits: same
+            ? abroad.map((split) => originals!.splits.find((saved) => saved.personId === split.personId)!)
+            : splitsFromOriginals(homeAmount!, abroad),
+        };
+      } else if (expense && !originals && expense.originalCurrency && normalizedCurrency(expense.originalCurrency) !== expenseHome) {
+        // An older foreign cost without shares: its original amount and rate stay as they are.
+        money = { amount, splits: typed };
+      } else {
+        money = { amount, originalCurrency: home, originalAmountMinor: amount, fx: identityFx(home, date), splits: typed };
+      }
       const record: Expense = {
         ...expense,
         id: expenseId.current,
         description: description.trim(),
-        amount,
         category,
         date,
         groupId: selectedGroupId || null,
+        homeCurrency: home,
         splitMethod: keepOwedShares && expense ? expense.splitMethod : method,
-        splits: activeIds.map((personId, index) => ({
-          personId,
-          owes: owes.get(personId) ?? 0,
-          paid: paid[index],
-        })),
         notes: notes.trim() || undefined,
         receipt,
-        originalAmountMinor: expense?.fx?.rate === "1" && expense.originalCurrency === expense.homeCurrency
-          ? amount
-          : expense?.originalAmountMinor,
         createdAt: expense?.createdAt ?? Date.now(),
         createdBy: expense?.createdBy ?? currentPersonId,
+        ...money,
       };
       dispatch({ type: expense ? "updateExpense" : "addExpense", expense: record });
     } catch (reason) {
@@ -382,7 +497,14 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       <div className="field">
         <label htmlFor={`${fieldId}-amount`}>Amount</label>
         <div className="amount-input">
-          <span className="currency">{currency === "CAD" ? "$" : currency}</span>
+          <select
+            className="currency"
+            aria-label="Currency"
+            value={currency}
+            onChange={(e) => { setChosenCurrency(e.target.value); resetRate(); }}
+          >
+            {currencies.map((code) => <option key={code} value={code}>{code === "BRL" ? "R$ BRL" : code === "CAD" ? "$ CAD" : code}</option>)}
+          </select>
           <input
             id={`${fieldId}-amount`}
             type="text"
@@ -392,7 +514,46 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
             onChange={(e) => setAmountText(e.target.value)}
           />
         </div>
+        {currency === "BRL" && (
+          <label className="toggle-line service-toggle">
+            <input type="checkbox" role="switch" checked={service} onChange={(e) => setService(e.target.checked)} />
+            10% serviço
+          </label>
+        )}
+        {withService && amountValid && <p className="service-total">Total with service: <strong>{formatMoney(amount, currency)}</strong></p>}
       </div>
+
+      {foreign && (
+        <div className="fx-panel">
+          <p role="status">
+            {homeAmount !== null && <strong>{formatMoney(homeAmount, home)} · </strong>}
+            {rateMode === "auto" && auto.status === "loading" && "Getting the rate…"}
+            {rateMode === "auto" && auto.status === "none" && "No rate available right now. Type what your card charged, or type the rate."}
+            {rateMode === "auto" && auto.status === "ready" && `${formatRate(auto.fx.rate, currency, home)} · ${rateSource(auto.fx)}`}
+            {rateMode === "auto" && auto.status === "last-known" && `${formatRate(auto.fx.rate, currency, home)} · Last known ${rateSource(auto.fx)}`}
+            {rateMode === "saved" && keptRate && `${formatRate(keptRate.rate, currency, home)} · ${rateSource(keptRate)}`}
+            {rateMode === "card" && (fx ? `${formatRate(fx.rate, currency, home)} · ${rateSource(fx)}` : `Enter the ${home} amount on your card statement.`)}
+            {rateMode === "manual" && (fx ? `${formatRate(fx.rate, currency, home)} · ${rateSource(fx)}` : "Enter the rate.")}
+          </p>
+          <div className="quick-action-row">
+            <button type="button" className={`chip ${rateMode === "card" ? "on" : ""}`} aria-pressed={rateMode === "card"} onClick={() => setRateMode("card")}>My card charged</button>
+            <button type="button" className={`chip ${rateMode === "manual" ? "on" : ""}`} aria-pressed={rateMode === "manual"} onClick={() => setRateMode("manual")}>Type the rate</button>
+            {rateMode !== "auto" && <button type="button" className="chip" onClick={() => setRateMode("auto")}>Use the rate for this date</button>}
+          </div>
+          {rateMode === "card" && (
+            <label className="split-line">
+              <span className="name">Card charged ({home})</span>
+              <input type="text" inputMode="decimal" placeholder="0.00" value={chargedText} onChange={(e) => setCardText(e.target.value)} />
+            </label>
+          )}
+          {rateMode === "manual" && (
+            <label className="split-line">
+              <span className="name">{currencyPrefix(currency).trim()} 1 in {home}</span>
+              <input type="text" inputMode="decimal" placeholder="0.25" value={rateText} onChange={(e) => setRateText(e.target.value)} />
+            </label>
+          )}
+        </div>
+      )}
 
       <div className="field">
         <span className="field-label" id={`${fieldId}-participants`}>People</span>
@@ -438,6 +599,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       {!payerId && (
         <div className="field">
           <span className="field-label" id={`${fieldId}-paid-amounts`}>Amounts paid</span>
+          {withService && amountValid && <small className="muted-copy">Add up to {formatMoney(amount, currency)}, including service.</small>}
           <div className="split-grid" role="group" aria-labelledby={`${fieldId}-paid-amounts`}>
             {activeIds.map((id) => (
               <label className="split-line" key={id}>
@@ -591,9 +753,10 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
           );
         })}
         {method === "exact" && amountValid && (
-          <div className={`split-hint ${exactSum !== amount ? "bad" : ""}`}>
-            {formatMoney(exactSum, currency)} of {formatMoney(amount, currency)} entered
-            {exactSum !== amount && ` · ${formatMoney(Math.abs(amount - exactSum), currency)} ${exactSum > amount ? "over" : "left"}`}
+          <div className={`split-hint ${exactSum !== entered ? "bad" : ""}`}>
+            {formatMoney(exactSum, currency)} of {formatMoney(entered, currency)} entered
+            {exactSum !== entered && ` · ${formatMoney(Math.abs(entered - exactSum), currency)} ${exactSum > entered ? "over" : "left"}`}
+            {withService && " · service is shared in proportion"}
           </div>
         )}
         {method === "percentage" && (
@@ -618,7 +781,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
           <div className="receipt-suggestion">
             <strong>Suggested details</strong>
             <span>{receiptResult.merchant || "Merchant not found"}</span>
-            <span>{receiptResult.totalCents ? formatMoney(receiptResult.totalCents) : "Total not found"}</span>
+            <span>{receiptResult.totalCents ? formatMoney(receiptResult.totalCents, currency) : "Total not found"}</span>
             <span>{receiptResult.date ?? "Date not found"}</span>
             <button className="btn btn-secondary" type="button" onClick={useReceiptDetails}>Use these details</button>
           </div>

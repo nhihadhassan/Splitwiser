@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { UserButton } from "@clerk/react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useStore } from "../store";
+import { useRefreshRates } from "../fx";
 import { balancesWith, buildLedgersByCurrency } from "../utils/balances";
 import { formatMoney } from "../utils/money";
 import { Avatar } from "./Avatar";
@@ -19,6 +20,7 @@ import { SiteFooter } from "./SiteFooter";
 export function Layout() {
   const { state, peopleById, currentPersonId, session, undo, getToken, requestSignOut } = useStore();
   const { pathname } = useLocation();
+  useRefreshRates(state.expenses);
   const [addingFriend, setAddingFriend] = useState(false);
   const [addingGroup, setAddingGroup] = useState(false);
   const [addingExpense, setAddingExpense] = useState(false);
