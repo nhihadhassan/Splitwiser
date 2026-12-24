@@ -1,6 +1,7 @@
 import type { AppState, AuthorizedSnapshot, FinancialMutation, MutationCommand, RefusalCode, SessionProfile } from "./types";
 import { applyFinancialMutation, changeIdOf, itemFor, kindOf, MUTATION_KINDS, NO_CHANGE_ID } from "./domain";
 import { CloudSyncError, isRefusal } from "./cloud";
+import { clearPhotos, countPhotos } from "./photos";
 import { formatMoney } from "./utils/money";
 
 const DATABASE_NAME = "splitwiser-private-v3";
@@ -89,6 +90,7 @@ function describe(mutation: FinancialMutation, state: AppState): string {
     case "updateExpense": return `Edit “${mutation.expense.description}”, ${formatMoney(mutation.expense.amount, mutation.expense.homeCurrency)}`;
     case "updateLinkedExpense": return `Edit “${mutation.expense.description}” from reconciliation`;
     case "deleteExpense": return `Delete “${named(item)?.description ?? "a cost"}”`;
+    case "attachReceipt": return `Add a photo to “${named(item)?.description ?? "a cost"}”`;
     case "addSettlement": return `Payment of ${formatMoney(mutation.settlement.amount, mutation.settlement.currency)}`;
     case "deleteSettlement": return "Delete a payment";
     case "addPerson": return `Add ${mutation.person.name}`;
@@ -113,9 +115,9 @@ function withoutChangeId(mutation: FinancialMutation): FinancialMutation {
  * Fixes what an edit was built on at the moment it is made. It is never
  * refreshed afterwards: that would overwrite whatever someone else did since.
  */
-export function createCommand(state: AppState, outbox: MutationCommand[], revision: number, mutation: FinancialMutation): MutationCommand {
+export function createCommand(state: AppState, outbox: MutationCommand[], revision: number, mutation: FinancialMutation, id: string = crypto.randomUUID()): MutationCommand {
   const command: MutationCommand = {
-    id: crypto.randomUUID(),
+    id,
     baseRevision: revision + outbox.length,
     createdAt: Date.now(),
     mutation: withoutChangeId(mutation),
@@ -160,6 +162,7 @@ export function cancelQueuedExpenseCreate(commands: MutationCommand[], commandId
       case "updateLinkedExpense":
         return mutation.expense.id !== expenseId;
       case "deleteExpense":
+      case "attachReceipt":
         return mutation.expenseId !== expenseId;
       default:
         return true;
@@ -193,7 +196,8 @@ function usedIds(mutation: FinancialMutation): Array<string | null> {
     case "addExpense":
     case "updateExpense":
     case "updateLinkedExpense": return [mutation.expense.id, mutation.expense.groupId, ...mutation.expense.splits.map((split) => split.personId)];
-    case "deleteExpense": return [mutation.expenseId];
+    case "deleteExpense":
+    case "attachReceipt": return [mutation.expenseId];
     case "addSettlement": return [mutation.settlement.groupId, mutation.settlement.fromId, mutation.settlement.toId];
     case "deleteSettlement": return [mutation.settlementId];
     case "addGroup":
@@ -413,10 +417,12 @@ export async function loadOfflineAccount(accountId: string): Promise<OfflineAcco
   return found;
 }
 
-/** Changes on this device that never reached the server, for every account. */
-export async function countUnsentChanges(): Promise<number> {
-  const records = await transaction<OfflineAccountRecord[]>("readonly", (store) => store.getAll());
-  return records.reduce((total, record) => total + unsentCount(record), 0);
+/** Changes and photos on this device that never reached the server, for one account or for every one. */
+export async function countUnsentChanges(accountId?: string): Promise<number> {
+  const records = accountId
+    ? [await loadOfflineAccount(accountId)]
+    : await transaction<OfflineAccountRecord[]>("readonly", (store) => store.getAll());
+  return records.reduce((total, record) => total + unsentCount(record), 0) + await countPhotos(accountId).catch(() => 0);
 }
 
 /** Merges a change into the stored queue inside one transaction. */
@@ -467,6 +473,7 @@ export async function lockOfflineAccount(accountId: string): Promise<void> {
 
 /** Deletes everything, including unsent changes. Only for a deliberate sign-out. */
 export async function clearOfflineAccount(accountId: string): Promise<void> {
+  await clearPhotos(accountId).catch(() => undefined);
   await writeAccount(accountId, (store) => {
     store.delete(parkedKey(accountId));
     return store.delete(accountId);

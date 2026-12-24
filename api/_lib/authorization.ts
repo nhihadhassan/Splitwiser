@@ -120,6 +120,7 @@ function financialGroupIdsForMutation(state: AppState, mutation: FinancialMutati
     case "updateLinkedExpense":
       return [state.expenses.find((expense) => expense.id === mutation.expense.id)?.groupId, mutation.expense.groupId];
     case "deleteExpense":
+    case "attachReceipt":
       return [state.expenses.find((expense) => expense.id === mutation.expenseId)?.groupId];
     case "addSettlement":
       return [mutation.settlement.groupId];
@@ -134,6 +135,7 @@ const WHO_MAY: Record<FinancialMutation["type"], "owner" | "member"> = {
   addExpense: "member",
   updateExpense: "member",
   deleteExpense: "member",
+  attachReceipt: "member",
   addSettlement: "member",
   deleteSettlement: "member",
   addPerson: "owner",
@@ -187,7 +189,7 @@ export function authorizeMutation(
         throw new HttpError(403, "You cannot change this settlement.", "forbidden");
       }
     }
-    const existingExpense = mutation.type === "deleteExpense"
+    const existingExpense = mutation.type === "deleteExpense" || mutation.type === "attachReceipt"
       ? envelope.state.expenses.find((item) => item.id === mutation.expenseId)
       : mutation.type === "updateExpense"
         ? envelope.state.expenses.find((item) => item.id === mutation.expense.id)

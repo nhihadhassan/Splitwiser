@@ -95,3 +95,33 @@ describe("Brazilian and grouped-thousands receipts", () => {
     expect(parsed.lineItems).toEqual([{ description: "Room", cents: 120_000 }]);
   });
 });
+
+describe("amounts per line and what they add up to", () => {
+  it("takes the line total, not the unit price", () => {
+    const parsed = parseReceiptText("Bar Teste\nCNPJ 00.000.000/0000-00\nCAIPIRINHA 2 x 32,00 64,00\nPASTEL 3 UN x 9,50 28,50\nTOTAL R$ 92,50");
+    expect(parsed.lineItems).toEqual([{ description: "CAIPIRINHA", cents: 6_400 }, { description: "PASTEL", cents: 2_850 }]);
+    expect(parsed).toMatchObject({ totalCents: 9_250, sumCents: 9_250, currency: "BRL" });
+  });
+
+  it("finds the name on the line above", () => {
+    const parsed = parseReceiptText("Mercado Teste\nCUPOM FISCAL\n001 7891234567895 QUEIJO MINAS\n0,350 KG x 59,90 20,97\n002 AGUA COM GAS\n2 UN X 4,00 8,00\nTOTAL R$ 28,97\nPIX 28,97");
+    expect(parsed.lineItems).toEqual([{ description: "QUEIJO MINAS", cents: 2_097 }, { description: "AGUA COM GAS", cents: 800 }]);
+    expect(parsed.sumCents).toBe(2_897);
+  });
+
+  it("adds service and takes off a discount", () => {
+    const parsed = parseReceiptText("Restaurante Teste\nMOQUECA 120,00\nSUCO 2 x 15,00 30,00\nDESCONTO 10,00\nSERVIÇO 10% 15,00\nTOTAL R$ 155,00\nDINHEIRO 200,00\nTROCO 45,00");
+    expect(parsed).toMatchObject({ totalCents: 15_500, sumCents: 15_500 });
+  });
+
+  it("prefers the total that adds up", () => {
+    const parsed = parseReceiptText("Bar Teste\nCNPJ 00.000.000/0000-00\nCHOPP 4 x 12,00 48,00\nSERVIÇO 4,80\nTOTAL R$ 52,80\nTOTAL DE PONTOS 520,00");
+    expect(parsed.totalCents).toBe(5_280);
+  });
+
+  it("shows when the lines do not add up, using the subtotal if items are missing", () => {
+    expect(parseReceiptText("Bar Teste\nR$\nCHOPP 48,00\nTOTAL R$ 60,00")).toMatchObject({ totalCents: 6_000, sumCents: 4_800 });
+    expect(parseReceiptText("Cafe\nSoup 12.00\nSubtotal 20.00\nHST 13% 2.60\nTOTAL $22.60")).toMatchObject({ totalCents: 2_260, sumCents: 2_260, currency: null });
+    expect(parseReceiptText("Cafe\nTOTAL $22.60").sumCents).toBeNull();
+  });
+});

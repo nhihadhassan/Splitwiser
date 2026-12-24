@@ -141,8 +141,14 @@ export function validateMutation(value: FinancialMutation): void {
     case "addGroup":
     case "updateGroup": return group(mutation.group);
     case "deleteGroup": return required(mutation.groupId, "group id");
-    case "addExpense":
-    case "updateExpense": return expense(mutation.expense);
+    case "addExpense": return expense(mutation.expense);
+    case "updateExpense":
+      expense(mutation.expense);
+      return optional(mutation.removedReceiptId, "removed receipt", required);
+    case "attachReceipt":
+      required(mutation.expenseId, "expense id");
+      receipt(mutation.receipt);
+      return optional(mutation.replaces, "replaced receipt", required);
     case "updateLinkedExpense":
       expense(mutation.expense);
       object(mutation.reconciliation, "reconciliation");

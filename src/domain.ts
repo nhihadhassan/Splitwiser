@@ -5,6 +5,7 @@ import type {
   FinancialMutation,
   Group,
   MutationCommand,
+  ReceiptAttachment,
   Settlement,
 } from "./types.js";
 import {
@@ -32,6 +33,7 @@ export const MUTATION_KINDS: Record<FinancialMutation["type"], MutationKind> = {
   addSettlement: "add",
   addPerson: "add",
   addGroup: "add",
+  attachReceipt: "add",
   updateExpense: "item",
   updateGroup: "item",
   deleteExpense: "item",
@@ -57,7 +59,8 @@ export function targetOf(mutation: FinancialMutation): ItemRef | null {
   switch (mutation.type) {
     case "updateExpense":
     case "updateLinkedExpense": return { collection: "expenses", id: mutation.expense.id };
-    case "deleteExpense": return { collection: "expenses", id: mutation.expenseId };
+    case "deleteExpense":
+    case "attachReceipt": return { collection: "expenses", id: mutation.expenseId };
     case "updateGroup": return { collection: "groups", id: mutation.group.id };
     case "deleteSettlement": return { collection: "settlements", id: mutation.settlementId };
     default: return null;
@@ -74,6 +77,20 @@ export function itemFor(state: AppState, mutation: FinancialMutation): Expense |
 export function changeIdOf(state: AppState, mutation: FinancialMutation): string | undefined {
   const item = itemFor(state, mutation);
   return item ? item.lastChangeId ?? NO_CHANGE_ID : undefined;
+}
+
+/**
+ * The receipt a cost has after an edit. Photos arrive separately, so the edit may
+ * have been made on a version without this one, or with the one it replaced.
+ */
+export function receiptAfterEdit(
+  mutation: Extract<FinancialMutation, { type: "updateExpense" | "updateLinkedExpense" }>,
+  previous: ReceiptAttachment | undefined,
+): ReceiptAttachment | undefined {
+  const { receipt } = mutation.expense;
+  if (!previous || receipt?.id === previous.id) return receipt;
+  if (receipt) return receipt.createdAt < previous.createdAt ? previous : receipt;
+  return mutation.type === "updateExpense" && mutation.removedReceiptId === previous.id ? undefined : previous;
 }
 
 /** Only the applied change may set lastChangeId; a value in the payload is ignored. */
@@ -196,6 +213,7 @@ function eventFor(
       return { id: `activity:${mutation.groupId}:status:${now}`, kind: mutation.status === "closed" ? "group-closed" : "group-reopened", actorPersonId, groupId: mutation.groupId, entityId: mutation.groupId, summary: mutation.status === "closed" ? "Closed the trip" : "Reopened the trip", createdAt: now };
     case "deleteGroup":
     case "addPerson":
+    case "attachReceipt":
     case "updateReconciliation":
       return null;
   }
@@ -286,7 +304,7 @@ export function applyFinancialMutation(
         ? mutation.expense.fx?.source === "identity" ? mutation.expense.fx : identityFx(originalCurrency, mutation.expense.date)
         : mutation.expense.fx ?? kept?.fx ?? identityFx(originalCurrency, mutation.expense.date);
       validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, originalAmountMinor, previous);
-      const expense = { ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor, fx, createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now };
+      const expense = { ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor, fx, receipt: receiptAfterEdit(mutation, previous.receipt), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now };
       const saved = stamped(expense, changeId, previous);
       next = {
         ...state,
@@ -302,13 +320,24 @@ export function applyFinancialMutation(
       if (!previous) throw new Error("Expense not found.");
       const { homeCurrency, originalCurrency, kept } = resolveCurrencies(state, mutation.expense, previous);
       validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, mutation.expense.originalAmountMinor ?? kept?.originalAmountMinor ?? mutation.expense.amount, previous);
-      const expense = stamped({ ...mutation.expense, createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now }, changeId, previous);
+      const expense = stamped({ ...mutation.expense, receipt: receiptAfterEdit(mutation, previous.receipt), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now }, changeId, previous);
       next = {
         ...state,
         expenses: state.expenses.map((item) => item.id === expense.id ? expense : item),
         reconciliation: mutation.reconciliation,
       };
       break;
+    }
+    case "attachReceipt": {
+      const previous = state.expenses.find((expense) => expense.id === mutation.expenseId);
+      if (!previous) throw new Error("Expense not found.");
+      if (previous.receipt?.id === mutation.receipt.id) return state;
+      if (previous.receipt && previous.receipt.id !== mutation.replaces) throw new Error("Someone else added a photo to this cost.");
+      next = { ...state, expenses: state.expenses.map((item) => item === previous ? { ...item, receipt: mutation.receipt } : item) };
+      // Adding a photo to your own cost is part of adding the cost.
+      return previous.receipt || previous.createdBy !== actorPersonId
+        ? appendActivity(next, { id: `activity:${previous.id}:receipt:${mutation.receipt.id}`, kind: "expense-updated", actorPersonId, groupId: previous.groupId, entityId: previous.id, summary: `${previous.receipt ? "Replaced" : "Added"} the receipt photo for ${previous.description}`, createdAt: now })
+        : next;
     }
     case "deleteExpense":
       next = {

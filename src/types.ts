@@ -444,7 +444,10 @@ export type FinancialMutation =
   | { type: "updateGroup"; group: Group }
   | { type: "deleteGroup"; groupId: string }
   | { type: "addExpense"; expense: Expense }
-  | { type: "updateExpense"; expense: Expense }
+  /** A cost sent without its receipt keeps it, unless `removedReceiptId` names that receipt. */
+  | { type: "updateExpense"; expense: Expense; removedReceiptId?: string }
+  /** Adds an uploaded photo. Leaves the cost's change id alone, so it never clashes with an edit. */
+  | { type: "attachReceipt"; expenseId: string; receipt: ReceiptAttachment; replaces?: string }
   | { type: "updateLinkedExpense"; expense: Expense; reconciliation: ReconciliationState }
   | { type: "deleteExpense"; expenseId: string }
   | { type: "addSettlement"; settlement: Settlement }

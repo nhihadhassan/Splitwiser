@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { countUnsentChanges, loadOfflineAccount, unsentCount } from "../offline";
+import { countUnsentChanges } from "../offline";
 import { isOldAddress, NEW_SITE_HOST, NEW_SITE_URL } from "../site";
 import { useStore } from "../store";
 
@@ -27,8 +27,7 @@ function SignedInNotice() {
 
   const leave = async () => {
     // Another tab may have queued changes that this one has not loaded.
-    const stored = await loadOfflineAccount(session.accountId).catch(() => null);
-    const count = unsentCount(stored);
+    const count = await countUnsentChanges(session.accountId).catch(() => 0);
     if (count) setStoredCount(count);
     else window.location.assign(NEW_SITE_URL);
   };
