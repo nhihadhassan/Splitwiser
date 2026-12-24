@@ -4,6 +4,7 @@ import { applyFinancialMutation, changeIdOf, kindOf } from "../../src/domain.js"
 import { authorizeMutation, sessionFor } from "./authorization.js";
 import { clerkClient } from "./auth.js";
 import { keepHourlyBackup } from "./backups.js";
+import { announceRevision, spendWrites } from "./freshness.js";
 import { HttpError } from "./http.js";
 import { isReceiptPath } from "./receiptPaths.js";
 import { validateMutation } from "./validation.js";
@@ -117,6 +118,11 @@ export async function readWorkspace(): Promise<StoredWorkspace> {
 }
 
 async function writeWorkspace(envelope: WorkspaceEnvelopeV3, stored: StoredWorkspace): Promise<void> {
+  // Not a refusal: the change stays queued on the phone.
+  if (!await spendWrites("ledger")) {
+    throw new HttpError(503, "The free storage allowance is almost used up, so saving is paused. Your change is safe on this device and will be sent later.");
+  }
+  await announceRevision(envelope.revision);
   await put(WORKSPACE_PATH, JSON.stringify(envelope), {
     access: "private",
     token: blobToken(),

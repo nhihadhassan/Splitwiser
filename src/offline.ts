@@ -47,6 +47,8 @@ export interface OfflineAccountRecord {
   parked?: ParkedChange[];
   attempted?: string[];
   session?: SessionProfile;
+  /** Set only while `state` is exactly what the server sent for `revision`. */
+  confirmed?: { at: number; updatedAt: string };
   updatedAt: number;
 }
 

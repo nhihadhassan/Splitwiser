@@ -1,5 +1,6 @@
 import { get, list, put } from "@vercel/blob";
 import type { BackupSummary, WorkspaceEnvelopeV3 } from "../../src/types.js";
+import { spendWrites } from "./freshness.js";
 import { HttpError } from "./http.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -16,6 +17,7 @@ const hourOf = (time: number) => Math.floor(time / HOUR_MS);
 /** Keeps the ledger as it was before the first save of each hour. Never blocks the save itself. */
 export async function keepHourlyBackup(previous: WorkspaceEnvelopeV3, token: string, now = Date.now()): Promise<void> {
   if (hourOf(Date.parse(previous.updatedAt)) === hourOf(now)) return;
+  if (!await spendWrites("backup")) return;
   // The ledger is already saved, so the phone must not wait through the storage library's minutes of retries.
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;

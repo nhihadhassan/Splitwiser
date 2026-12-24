@@ -1,6 +1,7 @@
 import type { MutationCommand } from "../src/types.js";
 import { authorizedSnapshot, sessionFor } from "./_lib/authorization.js";
 import { requireAccountId } from "./_lib/auth.js";
+import { recordAccess } from "./_lib/freshness.js";
 import { errorResponse, json, methodNotAllowed, readGzipJson, readJson } from "./_lib/http.js";
 import { applyMutationCommand } from "./_lib/workspace.js";
 
@@ -22,7 +23,9 @@ export default {
       const accountId = await requireAccountId(request);
       const command = await readMutation(request);
       const envelope = await applyMutationCommand(accountId, command);
-      return json(authorizedSnapshot(envelope, sessionFor(envelope, accountId)));
+      const session = sessionFor(envelope, accountId);
+      await recordAccess(envelope, session);
+      return json(authorizedSnapshot(envelope, session));
     } catch (error) {
       return errorResponse(error, "The financial change could not be saved.");
     }

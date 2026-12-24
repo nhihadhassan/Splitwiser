@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useStore } from "../store";
+import { hasReachedCloud, useStore } from "../store";
 import { formatMoney } from "../utils/money";
 import { expenseCurrency, settlementCurrency } from "../utils/currency";
 import { dayLabel, monthDay, relativeTime } from "../utils/dates";
 import { Avatar } from "../components/Avatar";
 import { CategoryIcon } from "../components/Icons";
-import { loadSocial } from "../social";
+import { loadAllSocial } from "../social";
 import type { SocialItem } from "../types";
 
 interface ActivityItem {
@@ -23,7 +23,7 @@ function isoDate(timestamp: number): string {
 }
 
 export function ActivityPage() {
-  const { state, peopleById, currentPersonId, getToken } = useStore();
+  const { state, peopleById, currentPersonId, cloud, getToken } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
   const [socialItems, setSocialItems] = useState<SocialItem[]>([]);
   const [socialUnread, setSocialUnread] = useState(0);
@@ -51,21 +51,22 @@ export function ActivityPage() {
     });
   }
 
+  const reachedCloud = hasReachedCloud(cloud.status);
   useEffect(() => {
-    if (!getToken) return;
+    if (!getToken || !reachedCloud) return;
     let active = true;
     const refresh = async () => {
       if (!navigator.onLine || document.visibilityState !== "visible") return;
-      const results = await Promise.allSettled(state.groups.map((group) => loadSocial(getToken, group.id)));
-      if (!active) return;
-      setSocialItems(results.flatMap((result) => result.status === "fulfilled" ? result.value.items : []));
-      setSocialUnread(results.reduce((sum, result) => sum + (result.status === "fulfilled" ? result.value.unread : 0), 0));
+      const feed = await loadAllSocial(getToken).catch(() => null);
+      if (!active || !feed) return;
+      setSocialItems(feed.items);
+      setSocialUnread(feed.unread);
     };
     void refresh();
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
     return () => { active = false; window.removeEventListener("focus", onFocus); };
-  }, [getToken, state.groups.map((group) => group.id).join("|")]);
+  }, [getToken, reachedCloud]);
 
   const items = useMemo<ActivityItem[]>(() => {
     const list: ActivityItem[] = [];

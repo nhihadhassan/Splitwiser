@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { useSearchParams } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import { useStore } from "../store";
 import { balancesWith, buildLedger, buildLedgersByCurrency, netBalances } from "../utils/balances";
 import { expenseCurrency, groupCurrency } from "../utils/currency";
@@ -9,14 +8,12 @@ import { Avatar } from "../components/Avatar";
 import { relativeTime } from "../utils/dates";
 import { CategoryIcon, GroupBadge, NavIcon } from "../components/Icons";
 import { SettleUpModal, type SettlementPrefill } from "../components/SettleUpModal";
-import { loadSocial } from "../social";
 import { periodMeta } from "../reconciliation";
 
 export function Dashboard() {
-  const { state, peopleById, currentPersonId, session, getToken } = useStore();
+  const { state, peopleById, currentPersonId, session } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
   const [settling, setSettling] = useState<SettlementPrefill | null>(null);
-  const [unreadSocial, setUnreadSocial] = useState<number | null>(null);
 
   useEffect(() => {
     if (searchParams.get("settle") === "1") setSettling({ fromId: currentPersonId, toId: "", amount: 0 });
@@ -51,22 +48,8 @@ export function Dashboard() {
         netBalances(buildLedger(state, { groupId: group.id })).get(currentPersonId) ?? 0;
       return { group, expenseCount, myBalance };
     });
-  useEffect(() => {
-    if (!getToken) {
-      setUnreadSocial(null);
-      return;
-    }
-    let active = true;
-    const refresh = async () => {
-      if (!navigator.onLine || document.visibilityState !== "visible") return;
-      const results = await Promise.allSettled(myGroups.map(({ group }) => loadSocial(getToken, group.id)));
-      if (active) setUnreadSocial(results.reduce((sum, result) => sum + (result.status === "fulfilled" ? result.value.unread : 0), 0));
-    };
-    void refresh();
-    const onFocus = () => void refresh();
-    window.addEventListener("focus", onFocus);
-    return () => { active = false; window.removeEventListener("focus", onFocus); };
-  }, [getToken, myGroups.map(({ group }) => group.id).join("|")]);
+  const unreadByGroup = useOutletContext<Record<string, number> | null>() ?? {};
+  const unreadSocial = myGroups.reduce((sum, { group }) => sum + (unreadByGroup[group.id] ?? 0), 0);
   const ongoingReconciliations = (state.reconciliation.workspace?.periods ?? []).map((period) => {
     const pending = state.reconciliation.workspace?.transactions.filter((item) => item.tripId === period.tripId && (item.status === "unmatched" || item.status === "suggested" || item.status === "exception")).length ?? 0;
     const name = state.reconciliation.workspace

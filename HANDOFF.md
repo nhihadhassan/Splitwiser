@@ -2,7 +2,7 @@
 
 ## Current architecture
 
-The Vite/React client uses Clerk for invitation-only identity. Vercel Functions verify session tokens and authorized parties. A versioned `WorkspaceEnvelopeV3` is stored in a replacement private Vercel Blob store; account links, mutation IDs, revision, audit events, and receipt usage remain server-only. Upstash Redis stores social items, reactions, read cursors, and internal request counters.
+The Vite/React client uses Clerk for invitation-only identity. Vercel Functions verify session tokens and authorized parties. A versioned `WorkspaceEnvelopeV3` is stored in a replacement private Vercel Blob store; account links, mutation IDs, revision, audit events, and receipt usage remain server-only. Upstash Redis stores social items, reactions, read cursors, internal request counters, and the latest ledger revision.
 
 The source tree contains synthetic fixtures only. Real production state must enter a release through the encrypted migration procedure, never through Git or preview fixtures.
 
@@ -20,6 +20,9 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - The app moved to `fairshare.nhihadhassan.ca`. The old Vercel address must keep opening the app, never redirect: unsent changes exist only in that address's browser storage. `MovedNotice` offers the new address there once nothing is unsent.
 - A queued change is only sent with a session token that belongs to the account that made it.
 - Redis failure cannot block financial reads or writes.
+- Phones ask `/api/state?since=<revision>`. Redis answers "unchanged" only when its latest announced revision equals one this account was checked against in the last 11 minutes. Every ledger write goes through `writeWorkspace`, which announces the new revision before saving, so a crash costs an extra read instead of hiding a change. Phones read everything again 10 minutes after their last full read.
+- A change made to the ledger outside the app (a restore, or disabling an account by hand) can take up to 11 minutes to reach phones. To make it immediate, set `SPLITWISER_DIRECT_READS=1` and redeploy. That setting also switches the quick check off if it ever misbehaves.
+- Storage writes are counted over 30 days, because the free plan locks all storage at 2,000. Hourly backups stop at 1,400, photos at 1,700 and saving at 1,900. A change refused this way stays queued on the phone.
 - The first save of each hour keeps the ledger as it was before that hour in `private/backups/hour-<slot>.json`. There are 336 slots (14 days of hours). A slot is replaced when a change is made in that hour of a later round, so a copy lasts at least 14 days and longer in quiet periods. A backup that fails or takes over 4 seconds is logged and never blocks a save.
 - Backup downloads are for the owner only and leave out sign-in links.
 - Receipt OCR is local and suggestions are never saved without confirmation.

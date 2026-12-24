@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { UserButton } from "@clerk/react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { useStore } from "../store";
+import { hasReachedCloud, useStore } from "../store";
 import { useRefreshRates } from "../fx";
 import { balancesWith, buildLedgersByCurrency } from "../utils/balances";
 import { formatMoney } from "../utils/money";
@@ -18,7 +18,7 @@ import { MovedNotice } from "./MovedNotice";
 import { SiteFooter } from "./SiteFooter";
 
 export function Layout() {
-  const { state, peopleById, currentPersonId, session, undo, getToken, requestSignOut } = useStore();
+  const { state, peopleById, currentPersonId, session, undo, cloud, getToken, requestSignOut } = useStore();
   const { pathname } = useLocation();
   useRefreshRates(state.expenses);
   const [addingFriend, setAddingFriend] = useState(false);
@@ -28,12 +28,20 @@ export function Layout() {
   const [inviting, setInviting] = useState(false);
   const [unread, setUnread] = useState<Record<string, number>>({});
 
+  // Waits for the ledger, so the server can answer from the same read. Saves and
+  // refreshes do not repeat it; opening another page or coming back to the app does.
+  const reachedCloud = hasReachedCloud(cloud.status);
   useEffect(() => {
-    if (!getToken) return;
+    if (!getToken || !reachedCloud) return;
     let live = true;
-    void loadSocialUnreadSummary(getToken).then((summary) => { if (live) setUnread(summary.unreadByGroup); }).catch(() => { if (live) setUnread({}); });
-    return () => { live = false; };
-  }, [getToken, state.groups]);
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      void loadSocialUnreadSummary(getToken).then((summary) => { if (live) setUnread(summary.unreadByGroup); }).catch(() => { if (live) setUnread({}); });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => { live = false; window.removeEventListener("focus", refresh); };
+  }, [getToken, pathname, reachedCloud]);
   const totalUnread = Object.values(unread).reduce((sum, count) => sum + count, 0);
 
   const friendBalances = useMemo(() => Array.from(buildLedgersByCurrency(state), ([currency, ledger]) => ({
@@ -151,7 +159,7 @@ export function Layout() {
         </nav>
 
         <MovedNotice signedIn />
-        <Outlet />
+        <Outlet context={unread} />
         <SiteFooter />
       </div>
 

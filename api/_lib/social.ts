@@ -1,18 +1,17 @@
-import { Redis } from "@upstash/redis";
+import type { Redis } from "@upstash/redis";
 import type { Reaction, SessionProfile, SocialItem, WorkspaceEnvelopeV3 } from "../../src/types.js";
+import type { CheckedAccess } from "./freshness.js";
 import { HttpError } from "./http.js";
+import { connectRedis } from "./redis.js";
 
 const ACCOUNT_MONTHLY_WRITE_LIMIT = 2_500;
 const WORKSPACE_MONTHLY_WRITE_LIMIT = 200_000;
 const ALLOWED_REACTIONS = new Set<Reaction["emoji"]>(["👍", "❤️", "😂", "👀", "✅"]);
 
 function redisClient(): Redis {
-  const url = process.env.SPLITWISER_UPSTASH_REDIS_REST_URL?.trim()
-    ?? process.env.KV_REST_API_URL?.trim();
-  const token = process.env.SPLITWISER_UPSTASH_REDIS_REST_TOKEN?.trim()
-    ?? process.env.KV_REST_API_TOKEN?.trim();
-  if (!url || !token) throw new HttpError(503, "Discussion is temporarily read-only.");
-  return new Redis({ url, token, enableAutoPipelining: true });
+  const redis = connectRedis();
+  if (!redis) throw new HttpError(503, "Discussion is temporarily read-only.");
+  return redis;
 }
 
 function groupKey(groupId: string): string {
@@ -29,6 +28,11 @@ export function requireGroupMember(envelope: WorkspaceEnvelopeV3, session: Sessi
     throw new HttpError(403, "You are not a member of this group.");
   }
   return group;
+}
+
+/** Reading needs only the group list, so it works without opening the ledger. */
+function requireVisibleGroup(access: CheckedAccess, groupId: string): void {
+  if (!access.groupIds.includes(groupId)) throw new HttpError(403, "You are not a member of this group.");
 }
 
 export function canManageSocialItem(session: SessionProfile, item: SocialItem): boolean {
@@ -76,13 +80,11 @@ async function readItems(redis: Redis, ids: string[]): Promise<Array<SocialItem 
   return ids.length ? redis.mget<Array<SocialItem | null>>(...ids.map(itemKey)) : [];
 }
 
-export async function listSocial(
-  envelope: WorkspaceEnvelopeV3,
-  session: SessionProfile,
-  groupId: string,
-  after = 0,
-): Promise<{ items: SocialItem[]; unread: number; readOnly: false }> {
-  requireGroupMember(envelope, session, groupId);
+type SocialFeed = { items: SocialItem[]; unread: number; readOnly: false };
+
+export async function listSocial(access: CheckedAccess, groupId: string, after = 0): Promise<SocialFeed> {
+  requireVisibleGroup(access, groupId);
+  const { session } = access;
   const redis = redisClient();
   const ids = await redis.zrange<string[]>(groupKey(groupId), after ? `(${after}` : "-inf", "+inf", { byScore: true });
   const boundedIds = ids.slice(-100);
@@ -92,15 +94,17 @@ export async function listSocial(
   return { items, unread: items.filter((item) => item.createdAt > readCursor && item.authorPersonId !== session.personId).length, readOnly: false };
 }
 
+/** Every group this account can see, in one request. */
+export async function listAllSocial(access: CheckedAccess): Promise<SocialFeed> {
+  const feeds = await Promise.all(access.groupIds.map((groupId) => listSocial(access, groupId)));
+  return { items: feeds.flatMap((feed) => feed.items), unread: feeds.reduce((sum, feed) => sum + feed.unread, 0), readOnly: false };
+}
+
 /** One authorized request for every group badge. The server derives the group
  * list from the workspace, so callers cannot probe unread state elsewhere. */
 export async function unreadSocialSummary(
-  envelope: WorkspaceEnvelopeV3,
-  session: SessionProfile,
+  { session, groupIds }: CheckedAccess,
 ): Promise<{ unreadByGroup: Record<string, number>; totalUnread: number }> {
-  const groupIds = envelope.state.groups
-    .filter((group) => session.role === "owner" || group.memberIds.includes(session.personId))
-    .map((group) => group.id);
   const redis = redisClient();
   const pairs = await Promise.all(groupIds.map(async (groupId) => {
     const ids = await redis.zrange<string[]>(groupKey(groupId), "-inf", "+inf", { byScore: true });
@@ -208,14 +212,9 @@ export async function reactToSocial(
   return next;
 }
 
-export async function markSocialRead(
-  envelope: WorkspaceEnvelopeV3,
-  session: SessionProfile,
-  groupId: string,
-  cursor: number,
-): Promise<void> {
-  requireGroupMember(envelope, session, groupId);
+export async function markSocialRead(access: CheckedAccess, groupId: string, cursor: number): Promise<void> {
+  requireVisibleGroup(access, groupId);
   if (!Number.isFinite(cursor) || cursor < 0) throw new HttpError(400, "Read cursor is invalid.");
   const redis = redisClient();
-  await redis.set(`social:read:${session.accountId}:${groupId}`, Math.floor(cursor));
+  await redis.set(`social:read:${access.session.accountId}:${groupId}`, Math.floor(cursor));
 }

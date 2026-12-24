@@ -81,8 +81,8 @@ async function authorizedHeaders(getToken: TokenProvider): Promise<HeadersInit> 
   return { Authorization: `Bearer ${token}` };
 }
 
-export async function loadAuthorizedState(getToken: TokenProvider, signal?: AbortSignal): Promise<AuthorizedSnapshot> {
-  const response = await fetch("/api/state", {
+async function requestState(getToken: TokenProvider, query: string, signal?: AbortSignal): Promise<AuthorizedSnapshot | { unchanged: true }> {
+  const response = await fetch(`/api/state${query}`, {
     method: "GET",
     headers: await authorizedHeaders(getToken),
     cache: "no-store",
@@ -94,7 +94,17 @@ export async function loadAuthorizedState(getToken: TokenProvider, signal?: Abor
     error.accessDenied = [401, 403, 409].includes(response.status) && error.code !== "busy";
     throw error;
   }
-  return response.json() as Promise<AuthorizedSnapshot>;
+  return response.json() as Promise<AuthorizedSnapshot | { unchanged: true }>;
+}
+
+export function loadAuthorizedState(getToken: TokenProvider, signal?: AbortSignal): Promise<AuthorizedSnapshot> {
+  return requestState(getToken, "", signal) as Promise<AuthorizedSnapshot>;
+}
+
+/** The ledger if anything was saved after `revision`, or null when nothing was. */
+export async function loadNewerState(getToken: TokenProvider, revision: number, signal?: AbortSignal): Promise<AuthorizedSnapshot | null> {
+  const answer = await requestState(getToken, `?since=${revision}`, signal);
+  return "unchanged" in answer ? null : answer;
 }
 
 function pause(milliseconds: number, signal?: AbortSignal): Promise<void> {
