@@ -141,7 +141,10 @@ describe("a trip page", () => {
   it("opens the tapped cost, and an unknown tab opens the trip", () => {
     const cost = state.expenses.find((item) => item.groupId === "group-coast")!;
     expect(page(tripLink("group-coast", "costs", cost.id))).toContain(`id="expense-detail-${cost.id}"`);
-    expect(tripView(new URLSearchParams("view=places"))).toBe("trip");
+    expect(tripView(new URLSearchParams("view=nowhere"), { type: "trip" })).toBe("trip");
+    expect(tripView(new URLSearchParams("view=places"), { type: "trip" })).toBe("places");
+    // Only trips have places.
+    expect(tripView(new URLSearchParams("view=places"), { type: "home" })).toBe("trip");
     expect(words(page("/groups/nope"))).toContain("could not be found");
   });
 

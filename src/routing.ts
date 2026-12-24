@@ -6,6 +6,7 @@ export const PRODUCT_ROUTE_PATHS = [
   "/all",
   "/groups",
   "/groups/:groupId",
+  "/share",
   "/friends/:friendId",
   "/settlements",
   "/reconciliation",

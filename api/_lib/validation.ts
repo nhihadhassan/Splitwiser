@@ -1,5 +1,6 @@
 import type { FinancialMutation } from "../../src/types.js";
 import { isValidCalendarDate } from "../../src/utils/dates.js";
+import { isWebLink } from "../../src/utils/webLink.js";
 import { HttpError } from "./http.js";
 
 /* Shape checks for what a browser sends. Money rules live in src/domain.ts and
@@ -119,6 +120,25 @@ function expense(value: unknown): void {
   });
   optional(item.receipt, "receipt", receipt);
   optional(item.receiptAllocation, "receipt allocation", receiptAllocation);
+  optional(item.tripItemId, "place", required);
+}
+
+function tripItem(value: unknown): void {
+  const item = object(value, "place");
+  required(item.id, "place id");
+  required(item.groupId, "group");
+  check(["stay", "place", "task"].includes(item.kind as string), "kind of place");
+  required(item.title, "name");
+  // Opened when tapped, so nothing but a web address may be saved.
+  optional(item.url, "link", (v, f) => check(isWebLink(v), f));
+  optional(item.category, "category", (v, f) => text(v, f, 64));
+  optional(item.address, "address", (v, f) => text(v, f, 300));
+  optional(item.notes, "notes", (v, f) => text(v, f, 2_000));
+  optional(item.lat, "map position", (v, f) => check(Number.isFinite(v) && Math.abs(v as number) <= 90, f));
+  optional(item.lng, "map position", (v, f) => check(Number.isFinite(v) && Math.abs(v as number) <= 180, f));
+  for (const key of ["date", "endDate"]) optional(item[key], key, date);
+  optional(item.priceMinor, "price", number);
+  optional(item.currency, "currency", (v, f) => check(typeof v === "string" && /^[A-Z]{3}$/.test(v), f));
 }
 
 function settlement(value: unknown): void {
@@ -162,6 +182,21 @@ export function validateMutation(value: FinancialMutation): void {
     case "updateReconciliation":
       object(mutation.reconciliation, "reconciliation");
       return;
+    case "addTripItems": {
+      const items = list(mutation.items, "places", 50);
+      check(items.length > 0, "places");
+      return items.forEach(tripItem);
+    }
+    case "updateTripItem": return tripItem(mutation.item);
+    case "deleteTripItem": return required(mutation.itemId, "place id");
+    case "setTripMarks":
+      required(mutation.groupId, "group id");
+      return list(mutation.marks, "votes", 600).forEach((value) => {
+        const mark = object(value, "vote");
+        required(mark.itemId, "place id");
+        check(mark.mark === "vote" || mark.mark === "done", "vote");
+        check(typeof mark.on === "boolean", "vote");
+      });
     default: check(false, "unknown change");
   }
 }

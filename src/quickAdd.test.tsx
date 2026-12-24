@@ -1,5 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AddExpenseModal, type AddExpenseModalProps } from "./components/AddExpenseModal";
 import { applyFinancialMutation } from "./domain";
@@ -62,7 +63,7 @@ async function open(given: Partial<AddExpenseModalProps> = { groupId: "group-coa
       saved.push(action.expense);
     },
   };
-  await act(async () => root.render(<AddExpenseModal key={Math.random()} onClose={() => { closed += 1; }} {...given} />));
+  await act(async () => root.render(<MemoryRouter key={Math.random()}><AddExpenseModal onClose={() => { closed += 1; }} {...given} /></MemoryRouter>));
   await settle();
 }
 

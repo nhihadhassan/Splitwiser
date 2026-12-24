@@ -37,6 +37,7 @@ import {
   flushQueue,
   loadOfflineAccount,
   lockOfflineAccount,
+  onlyMarks,
   replayOfflineOutbox,
   saveOfflineAccount,
   updateOfflineQueue,
@@ -71,6 +72,7 @@ export type Action =
   | { type: "deleteSettlement"; settlementId: string }
   | { type: "setTripStatus"; groupId: string; status: "open" | "closed"; reason?: string; allowUnreconciled?: boolean }
   | { type: "updateReconciliation"; reconciliation: ReconciliationState }
+  | Extract<FinancialMutation, { type: "addTripItems" | "updateTripItem" | "deleteTripItem" | "setTripMarks" }>
   | { type: "applyCommand"; mutation: FinancialMutation; actorPersonId: string }
   | { type: "replace"; state: AppState }
   | { type: "hydrate"; state: AppState };
@@ -102,6 +104,7 @@ export function reducer(state: AppState, action: Action): AppState {
         groups: state.groups.filter((g) => g.id !== action.groupId),
         expenses: state.expenses.filter((e) => e.groupId !== action.groupId),
         settlements: state.settlements.filter((s) => s.groupId !== action.groupId),
+        tripItems: state.tripItems?.filter((item) => item.groupId !== action.groupId),
         reconciliation,
       };
       }
@@ -139,6 +142,10 @@ export function reducer(state: AppState, action: Action): AppState {
     case "updateReconciliation":
       return { ...state, reconciliation: action.reconciliation };
     case "attachReceipt":
+    case "addTripItems":
+    case "updateTripItem":
+    case "deleteTripItem":
+    case "setTripMarks":
     case "setTripStatus":
       return applyFinancialMutation(state, action, state.people[0]?.id ?? ME);
     case "replace":
@@ -192,6 +199,8 @@ function emptyState(): AppState {
 
 /** After this long the whole ledger is read again, whatever the quick check says. */
 const CONFIRMED_FOR_MS = 10 * 60 * 1000;
+
+const MARKS_WAIT_MS = 2_500;
 
 const EMPTY_QUEUE: OfflineQueue = { outbox: [], parked: [], attempted: [] };
 
@@ -561,8 +570,14 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
   // The online snapshot must load before anything is sent.
   useEffect(() => {
     if (!autoFlushEnabled) return;
-    void flushOutbox();
-  }, [autoFlushEnabled, flushOutbox, queue.outbox.length]);
+    if (!onlyMarks(queue.outbox)) {
+      void flushOutbox();
+      return;
+    }
+    // Each save counts towards the free storage allowance, so votes wait for the next tap.
+    const wait = window.setTimeout(() => void flushOutbox(), MARKS_WAIT_MS);
+    return () => window.clearTimeout(wait);
+  }, [autoFlushEnabled, flushOutbox, queue.outbox]);
 
   // Changes picked up from another window while idle still need sending.
   useEffect(() => {
@@ -681,6 +696,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
         // Removed by someone else. An edit can put it back; a delete has nothing left to do.
         if (mutation.type === "updateExpense") mutation = { type: "addExpense", expense: { ...mutation.expense, receipt: undefined } };
         else if (mutation.type === "updateGroup") mutation = { type: "addGroup", group: mutation.group };
+        else if (mutation.type === "updateTripItem") mutation = { type: "addTripItems", items: [mutation.item] };
         else if (mutation.type !== "updateLinkedExpense") { from.push(held.id); continue; }
       }
       // A group edit never carries an older open or closed state back with it.
@@ -694,6 +710,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
         const { receipt } = itemFor(view, mutation) as Expense;
         mutation = { ...mutation, expense: { ...mutation.expense, receipt: mutation.removedReceiptId === receipt?.id ? undefined : receipt, lastChangeId: changeIdOf(view, mutation) } };
       }
+      if (mutation.type === "updateTripItem") mutation = { ...mutation, item: { ...mutation.item, lastChangeId: changeIdOf(view, mutation) } };
       if (mutation.type === "attachReceipt") mutation = { ...mutation, replaces: (itemFor(view, mutation) as Expense).receipt?.id };
       try {
         const command = createCommand(view, [...queueRef.current.outbox, ...commands], cloudRevision.current, mutation);

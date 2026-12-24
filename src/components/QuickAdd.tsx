@@ -33,6 +33,8 @@ export function QuickAdd(props: {
   onGroup: (groupId: string) => void;
   hints: string[];
   onSplitEvenly?: () => void;
+  /** Set when the line holds a link, which belongs with the places. */
+  onPlace?: () => void;
   onAllDetails: () => void;
   /** Exchange rate and service charge. */
   money: ReactNode;
@@ -61,6 +63,9 @@ export function QuickAdd(props: {
           }}
           autoFocus
         />
+        {props.onPlace && (
+          <div className="quick-place"><p>That's a link, so it goes in Places, where everyone can see it and vote.</p><button type="button" className="btn btn-primary" onClick={props.onPlace}>Add it to Places</button></div>
+        )}
         {props.onStartOver && (
           <p className="quick-kept">You didn't finish this one. <button type="button" className="link-button" onClick={props.onStartOver}>Start over</button></p>
         )}

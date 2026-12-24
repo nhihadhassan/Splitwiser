@@ -1,4 +1,4 @@
-import type { AppState, AuthorizedSnapshot, FinancialMutation, MutationCommand, RefusalCode, SessionProfile } from "./types";
+import type { AppState, AuthorizedSnapshot, FinancialMutation, MutationCommand, RefusalCode, SessionProfile, TripItem } from "./types";
 import { applyFinancialMutation, changeIdOf, itemFor, kindOf, MUTATION_KINDS, NO_CHANGE_ID } from "./domain";
 import { CloudSyncError, isRefusal } from "./cloud";
 import { clearPhotos, countPhotos } from "./photos";
@@ -100,6 +100,10 @@ function describe(mutation: FinancialMutation, state: AppState): string {
     case "deleteGroup": return `Delete group “${state.groups.find((group) => group.id === mutation.groupId)?.name ?? "a group"}”`;
     case "setTripStatus": return `${mutation.status === "closed" ? "Close" : "Reopen"} “${state.groups.find((group) => group.id === mutation.groupId)?.name ?? "a trip"}”`;
     case "updateReconciliation": return "Reconciliation changes";
+    case "addTripItems": return mutation.items.length === 1 ? `Add “${mutation.items[0].title}”` : `Add ${mutation.items.length} things to the trip`;
+    case "updateTripItem": return `Edit “${mutation.item.title}”`;
+    case "deleteTripItem": return `Remove “${(item as TripItem | undefined)?.title ?? "a place"}”`;
+    case "setTripMarks": return "Your votes and ticks";
   }
 }
 
@@ -109,6 +113,8 @@ function withoutChangeId(mutation: FinancialMutation): FinancialMutation {
   if ("expense" in mutation) return { ...mutation, expense: strip(mutation.expense) };
   if ("group" in mutation) return { ...mutation, group: strip(mutation.group) };
   if ("settlement" in mutation) return { ...mutation, settlement: strip(mutation.settlement) };
+  if ("item" in mutation) return { ...mutation, item: strip(mutation.item) };
+  if ("items" in mutation) return { ...mutation, items: mutation.items.map(strip) };
   return mutation;
 }
 
@@ -129,6 +135,8 @@ export function createCommand(state: AppState, outbox: MutationCommand[], revisi
     command.basedOnChangeId = mutation.type === "updateExpense"
       // An edit form keeps the change id of the version it was opened on.
       ? mutation.expense.lastChangeId ?? NO_CHANGE_ID
+      : mutation.type === "updateTripItem"
+      ? mutation.item.lastChangeId ?? NO_CHANGE_ID
       : (mutation.type === "updateGroup" ? mutation.group.lastChangeId : undefined) ?? changeIdOf(state, mutation) ?? NO_CHANGE_ID;
   }
   if (kind === "strict" || mutation.type === "updateGroup") command.after = outbox.map((item) => item.id);
@@ -188,6 +196,7 @@ function createdIds(mutation: FinancialMutation): string[] {
     case "addSettlement": return [mutation.settlement.id];
     case "addPerson": return [mutation.person.id];
     case "addGroup": return [mutation.group.id];
+    case "addTripItems": return mutation.items.map((item) => item.id);
     default: return [];
   }
 }
@@ -204,7 +213,12 @@ function usedIds(mutation: FinancialMutation): Array<string | null> {
     case "addGroup":
     case "updateGroup": return [mutation.group.id, ...mutation.group.memberIds];
     case "deleteGroup":
-    case "setTripStatus": return [mutation.groupId];
+    case "setTripStatus":
+    // Not the marked items: the server skips a mark whose item never arrived.
+    case "setTripMarks": return [mutation.groupId];
+    case "addTripItems": return mutation.items.map((item) => item.groupId);
+    case "updateTripItem": return [mutation.item.id];
+    case "deleteTripItem": return [mutation.itemId];
     default: return [];
   }
 }
@@ -245,6 +259,24 @@ function park(queue: OfflineQueue, { id, code, reason, at }: NonNullable<QueueCh
   return { outbox: rest, parked: [...queue.parked, ...held], attempted: queue.attempted.filter((item) => !ids.has(item)) };
 }
 
+/**
+ * Votes still waiting join the ones made just before, so ticking a whole list is
+ * one save. The joined change takes the newer id: a saved screen that only shows
+ * the older votes then knows to apply it again, which is harmless.
+ */
+function joinMarks(outbox: MutationCommand[], added: MutationCommand[], attempted: string[]): MutationCommand[] {
+  return added.reduce((queue, command) => {
+    const last = queue[queue.length - 1];
+    const { mutation } = command;
+    if (mutation.type !== "setTripMarks" || last?.mutation.type !== "setTripMarks" || last.mutation.groupId !== mutation.groupId || attempted.includes(last.id)) return [...queue, command];
+    const marks = new Map([...last.mutation.marks, ...mutation.marks].map((mark) => [`${mark.mark}:${mark.itemId}`, mark]));
+    return [...queue.slice(0, -1), { ...command, baseRevision: last.baseRevision, mutation: { ...mutation, marks: [...marks.values()] } }];
+  }, outbox);
+}
+
+/** Only votes and ticks are waiting, and more taps usually follow. */
+export const onlyMarks = (outbox: MutationCommand[]) => outbox.length > 0 && outbox.every((command) => command.mutation.type === "setTripMarks");
+
 /** Returns the same object when nothing changed. `removed` lists what an undo took out. */
 export function applyQueueChange(current: OfflineQueue, change: QueueChange): { queue: OfflineQueue; removed: string[] } {
   let queue = current;
@@ -256,7 +288,7 @@ export function applyQueueChange(current: OfflineQueue, change: QueueChange): { 
   });
   const known = new Set([...queue.outbox, ...queue.parked.map((entry) => entry.command)].map((command) => command.id));
   const added = change.add?.filter((command) => !known.has(command.id)) ?? [];
-  if (added.length) queue = { ...queue, outbox: [...queue.outbox, ...added] };
+  if (added.length) queue = { ...queue, outbox: joinMarks(queue.outbox, added, queue.attempted) };
   if (change.remove?.length) {
     const ids = new Set(change.remove);
     if ([...queue.outbox, ...queue.parked.map((entry) => entry.command)].some((command) => ids.has(command.id))) queue = without(queue, ids);

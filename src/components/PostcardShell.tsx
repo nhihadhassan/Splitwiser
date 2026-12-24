@@ -1,5 +1,5 @@
 import { useAuth, useClerk } from "@clerk/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { homeGroup } from "../quickAdd";
 import { useStore } from "../store";
@@ -12,6 +12,7 @@ import { Modal } from "./Modal";
 
 const TAB_ART: Record<TripView, string> = {
   trip: "M4 8h16v11H4zM9 8V5h6v3M8 8v11M16 8v11",
+  places: "M12 21c-5-6-7-8.5-7-12a7 7 0 0 1 14 0c0 3.5-2 6-7 12zM12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
   costs: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
   balances: "M12 4v16M8 20h8M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z",
   chat: "M4 5h16v11H10l-4 4v-4H4z",
@@ -22,10 +23,18 @@ export function PostcardNav({ openGroupId, unread, onAdd }: { openGroupId?: stri
   const { state, currentPersonId, session } = useStore();
   const [search] = useSearchParams();
   const group = state.groups.find((item) => item.id === openGroupId) ?? homeGroup(state, currentPersonId, session.accountId);
-  const current = group && group.id === openGroupId ? tripView(search) : null;
+  const current = group && group.id === openGroupId ? tripView(search, group) : null;
+
+  // Fetched once things settle, so the add sheet still opens if the internet goes.
+  useEffect(() => {
+    const timer = window.setTimeout(preloadAddExpenseModal, 2_000);
+    return () => window.clearTimeout(timer);
+  }, []);
   const waiting = group ? unread[group.id] ?? 0 : 0;
+  const trip = group?.type === "trip";
   const tab = (view: TripView, label: string) => (
-    <Link to={group ? tripLink(group.id, view) : "/"} aria-current={current === view ? "page" : undefined}>
+    // A trip's costs have no tab of their own on a phone: they open from its first page.
+    <Link to={group ? tripLink(group.id, view) : "/"} aria-current={current === view ? "page" : trip && view === "trip" && current === "costs" ? "true" : undefined}>
       <span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={TAB_ART[view]} /></svg>
         {view === "chat" && waiting > 0 && <b className="unread-badge">{waiting}<span className="sr-only"> unread</span></b>}
@@ -35,7 +44,7 @@ export function PostcardNav({ openGroupId, unread, onAdd }: { openGroupId?: stri
   );
   return (
     <nav className="mobile-nav" aria-label="Primary navigation">
-      {group ? <>{tab("trip", group.type === "trip" ? "Trip" : "Home")}{tab("costs", "Costs")}</> : <>
+      {group ? <>{tab("trip", trip ? "Trip" : "Home")}{trip ? tab("places", "Places") : tab("costs", "Costs")}</> : <>
         <Link to="/"><span><NavIcon type="overview" /></span>Home</Link>
         <Link to="/groups"><span><NavIcon type="groups" /></span>Groups</Link>
       </>}

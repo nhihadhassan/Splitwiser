@@ -21,7 +21,7 @@ All colours, type, corners and motion are settings at the top of `src/design/pos
 ## Layout
 
 - Phones first: 320 to 430 px wide, main actions in the lower half, targets at least 44 px.
-- Tabs: Trip, Costs, add, Balances, Chat. They follow the open group. Everything else is behind the person's face, top right.
+- Tabs: Trip, Places, add, Balances, Chat. Groups that are not trips have Home and Costs instead of Trip and Places. A trip's costs open from **All costs** on its first page. The tabs follow the open group. Everything else is behind the person's face, top right.
 - Dialogs are sheets from the bottom on phones, and lift above the keyboard.
 - Wide screens keep the side list and show the tabs under the poster.
 - Tabs live in the address (`/groups/<id>?view=balances`), so a refresh and old links work.

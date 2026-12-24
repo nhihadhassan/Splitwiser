@@ -49,6 +49,10 @@ export function tripDates(start?: string, end?: string): string {
 
 const dayNumber = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
 
+export function nightsBetween(start?: string, end?: string): number {
+  return start && end && isValidCalendarDate(start) && isValidCalendarDate(end) ? Math.max(0, dayNumber(end) - dayNumber(start)) : 0;
+}
+
 /** "12 days to go", "Day 4 of 11"; empty once a trip is over or when it has no dates. */
 export function tripMoment(start?: string, end?: string, now = today()): string {
   if (!start || !isValidCalendarDate(start)) return "";

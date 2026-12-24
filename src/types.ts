@@ -161,6 +161,8 @@ export interface Expense {
   originalAmountMinor?: number;
   fx?: FxSnapshot;
   receiptAllocation?: ReceiptAllocation;
+  /** The stay or place this cost was made from. */
+  tripItemId?: string;
   /** Id of the last change applied to this item. Written when the change is applied. */
   lastChangeId?: string;
 }
@@ -180,6 +182,45 @@ export interface Settlement {
   currency?: CurrencyCode;
   /** Id of the last change applied to this item. Written when the change is applied. */
   lastChangeId?: string;
+}
+
+export type TripItemKind = "stay" | "place" | "task";
+
+/** Where a group sleeps, where it wants to go, or what everyone should do before leaving. */
+export interface TripItem {
+  id: string;
+  groupId: string;
+  kind: TripItemKind;
+  title: string;
+  /** Always http or https. */
+  url?: string;
+  category?: ExpenseCategory;
+  address?: string;
+  lat?: number;
+  lng?: number;
+  /** First night of a stay. */
+  date?: string;
+  /** Morning a stay ends. */
+  endDate?: string;
+  priceMinor?: number;
+  currency?: CurrencyCode;
+  notes?: string;
+  /** People who want to go. */
+  votes: string[];
+  /** People who have been, or who finished the task. */
+  doneBy: string[];
+  createdBy: string;
+  createdAt: number;
+  updatedBy?: string;
+  updatedAt?: number;
+  /** Id of the last change applied to this item. Votes and ticks leave it alone. */
+  lastChangeId?: string;
+}
+
+export interface TripMark {
+  itemId: string;
+  mark: "vote" | "done";
+  on: boolean;
 }
 
 export type FinancialActivityKind =
@@ -396,6 +437,8 @@ export interface AppState {
   groups: Group[];
   expenses: Expense[];
   settlements: Settlement[];
+  /** Absent until a group saves its first stay, place or task. */
+  tripItems?: TripItem[];
   reconciliation: ReconciliationState;
   dataMigrations: string[];
   financialActivity?: FinancialActivityEvent[];
@@ -453,7 +496,12 @@ export type FinancialMutation =
   | { type: "addSettlement"; settlement: Settlement }
   | { type: "deleteSettlement"; settlementId: string }
   | { type: "setTripStatus"; groupId: string; status: "open" | "closed"; reason?: string; allowUnreconciled?: boolean }
-  | { type: "updateReconciliation"; reconciliation: ReconciliationState };
+  | { type: "updateReconciliation"; reconciliation: ReconciliationState }
+  | { type: "addTripItems"; items: TripItem[] }
+  | { type: "updateTripItem"; item: TripItem }
+  | { type: "deleteTripItem"; itemId: string }
+  /** Sets the sender's own votes and ticks, never anyone else's. Marks on removed items are ignored. */
+  | { type: "setTripMarks"; groupId: string; marks: TripMark[] };
 
 export interface MutationCommand {
   id: string;

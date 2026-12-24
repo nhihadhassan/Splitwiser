@@ -103,6 +103,7 @@ export function authorizedSnapshot(
     settlements: envelope.state.settlements.filter((settlement) =>
       settlement.groupId ? groupIds.has(settlement.groupId) : settlement.fromId === session.personId || settlement.toId === session.personId,
     ),
+    ...(envelope.state.tripItems && { tripItems: envelope.state.tripItems.filter((item) => groupIds.has(item.groupId)) }),
     reconciliation: emptyReconciliation(),
     dataMigrations: envelope.state.dataMigrations,
     financialActivity: envelope.state.financialActivity?.filter((event) =>
@@ -126,6 +127,14 @@ function financialGroupIdsForMutation(state: AppState, mutation: FinancialMutati
       return [mutation.settlement.groupId];
     case "deleteSettlement":
       return [state.settlements.find((settlement) => settlement.id === mutation.settlementId)?.groupId];
+    case "addTripItems":
+      return mutation.items.map((item) => item.groupId);
+    case "updateTripItem":
+      return [state.tripItems?.find((item) => item.id === mutation.item.id)?.groupId];
+    case "deleteTripItem":
+      return [state.tripItems?.find((item) => item.id === mutation.itemId)?.groupId];
+    case "setTripMarks":
+      return [mutation.groupId];
     default:
       return [];
   }
@@ -138,6 +147,10 @@ const WHO_MAY: Record<FinancialMutation["type"], "owner" | "member"> = {
   attachReceipt: "member",
   addSettlement: "member",
   deleteSettlement: "member",
+  addTripItems: "member",
+  updateTripItem: "member",
+  deleteTripItem: "member",
+  setTripMarks: "member",
   addPerson: "owner",
   addGroup: "owner",
   updateGroup: "owner",
