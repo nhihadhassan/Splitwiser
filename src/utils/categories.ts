@@ -1,4 +1,5 @@
 import type { ExpenseCategory } from "../types";
+import { foldText } from "./text";
 
 export const CATEGORIES = [
   "flights",
@@ -75,4 +76,26 @@ export function normalizeExpenseCategory(
     medical: "other",
   };
   return aliases[category] ?? "other";
+}
+
+/** Everyday words in English and Portuguese, without accents. The first match wins. */
+const GUESSES: Array<[SelectableExpenseCategory, RegExp]> = [
+  ["groceries", /\b(grocer(y|ies)|supermarket|supermercado|mercado|mercadinho|feira)\b/],
+  ["gas", /\b(gasolina|combustivel)\b/],
+  ["transit", /\b(uber|taxi|cab|metro|subway|bus|onibus|train|trem|ferry|balsa|barca|van|transfer|99 ?pop|parking|estacionamento|pedagio|toll)\b/],
+  ["flights", /\b(flights?|voos?|passagem aerea|baggage|bagagem)\b/],
+  ["lodging", /\b(pousada|hospedagem|apartment|apartamento)\b/],
+  ["food", /\b(dinner|lunch|breakfast|brunch|supper|snacks?|restaurante?|pizza|burgers?|hamburguer|sushi|ice cream|food|jantar|almoco|cafe da manha|lanche|comida|churrasc(o|aria)|feijoada|moqueca|acai|sorvete|pastel|padaria|bakery)\b/],
+  ["drinks", /\b(drinks?|beers?|wine|cocktails?|coffee|bar|pub|juice|bebidas?|cervejas?|chopp?|caipirinhas?|vinho|cafe|sucos?|agua de coco|coconuts?|water|agua)\b/],
+  ["sightseeing", /\b(museum|museu|cristo|corcovado|tour|passeio|cable car|bondinho|monument|castle|cathedral|aquarium)\b/],
+  ["activities", /\b(tickets?|ingressos?|surf|class|aula|kayaks?|boat|barco|dive|mergulho|show|concert|club|festa|party|match|jogo|football|futebol)\b/],
+  ["shopping", /\b(souvenirs?|clothes|roupas?|sunscreen|protetor|shopping|farmacia|pharmacy|havaianas|gifts?|presentes?)\b/],
+];
+
+/** A starting category for a new cost. The person can change it. */
+export function guessCategory(description: string): SelectableExpenseCategory {
+  const known = normalizeExpenseCategory("other", description);
+  if (known !== "other") return known;
+  const text = foldText(description);
+  return GUESSES.find(([, words]) => words.test(text))?.[0] ?? "other";
 }

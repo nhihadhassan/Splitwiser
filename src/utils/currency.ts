@@ -59,6 +59,11 @@ export function currencyPrefix(currency: CurrencyCode): string {
   return currency === "CAD" ? "$" : currency === "BRL" ? "R$" : `${currency} `;
 }
 
+/** For a list to choose from. */
+export function currencyLabel(currency: CurrencyCode): string {
+  return currency === "BRL" ? "R$ BRL" : currency === "CAD" ? "$ CAD" : currency;
+}
+
 /** "R$1 = $0.25383", for reading only. */
 export function formatRate(rate: string, from: CurrencyCode, home: CurrencyCode): string {
   return `${currencyPrefix(from)}1 = ${currencyPrefix(home)}${Number(rate).toLocaleString("en-US", { maximumSignificantDigits: 5 })}`;

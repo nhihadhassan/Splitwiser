@@ -16,6 +16,7 @@ This public repository contains synthetic people, groups, expenses, statements, 
 - Equal, exact, percentage, share, and adjustment splits with exact cent totals
 - Eight-second expense Undo with audited inverse mutations after sync
 - Group discussion, expense comments, reactions, unread cursors, and free-tier safety caps
+- Costs from one typed line ("Dinner 240, not Sam"), read by plain rules on the device in English and Portuguese
 - Browser-only Tesseract receipt OCR in English and Portuguese, also offline, with deterministic merchant, date, and total suggestions
 - Authenticated private receipt attachments capped at 1 MB and 1600 px, kept on the phone until they can be sent
 - Simple reconciliation review plus the preserved advanced dual-ledger workspace
