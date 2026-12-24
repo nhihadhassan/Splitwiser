@@ -69,7 +69,7 @@ export function QuickAdd(props: {
       <div className="quick-total">
         <span className={`quick-category activity-icon-${props.category}`}><CategoryIcon category={props.category} size={24} /></span>
         <span className="quick-what">
-          <strong className="quick-amount">{amount === null ? "No amount yet" : formatMoney(amount, currency)}</strong>
+          <strong className={`quick-amount ${amount === null ? "quick-amount-none" : ""}`}>{amount === null ? "No amount yet" : formatMoney(amount, currency)}</strong>
           <span>{CATEGORY_META[props.category].label} · {props.when}</span>
         </span>
         <select aria-label="Currency" value={currency} onChange={(event) => props.onCurrency(event.target.value)}>

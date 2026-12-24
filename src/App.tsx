@@ -6,13 +6,18 @@ import { StoreProvider, useStore } from "./store";
 import { Layout } from "./components/Layout";
 import { MovedNotice } from "./components/MovedNotice";
 import { SiteFooter } from "./components/SiteFooter";
+import { TripScene } from "./components/TripScene";
 import { UpdateNotice } from "./components/UpdateNotice";
+import { POSTCARD } from "./design/look";
+import { SCENE_COLOR } from "./design/scenes";
 import { Dashboard } from "./pages/Dashboard";
+import { HomePage } from "./pages/HomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { PRODUCT_ROUTE_PATHS, resolveRouteTitle, type RouteTitleContext } from "./routing";
 
 const GroupsPage = lazy(() => import("./pages/GroupsPage").then((module) => ({ default: module.GroupsPage })));
 const GroupPage = lazy(() => import("./pages/GroupPage").then((module) => ({ default: module.GroupPage })));
+const TripPage = lazy(() => import("./pages/TripPage").then((module) => ({ default: module.TripPage })));
 const FriendPage = lazy(() => import("./pages/FriendPage").then((module) => ({ default: module.FriendPage })));
 const ActivityPage = lazy(() => import("./pages/ActivityPage").then((module) => ({ default: module.ActivityPage })));
 const ReconciliationPage = lazy(() => import("./pages/ReconciliationPage").then((module) => ({ default: module.ReconciliationPage })));
@@ -63,13 +68,13 @@ function ProductRoutes() {
       <PrivateTitle />
       <Routes>
         <Route element={<Layout />}>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={POSTCARD ? <HomePage /> : <Dashboard />} />
           <Route path="/activity" element={<LazyPage><ActivityPage /></LazyPage>} />
           <Route path="/all" element={<Navigate to="/activity?type=expense" replace />} />
           <Route path="/groups" element={<LazyPage><GroupsPage /></LazyPage>} />
-          <Route path="/groups/:groupId" element={<LazyPage><GroupPage /></LazyPage>} />
+          <Route path="/groups/:groupId" element={<LazyPage>{POSTCARD ? <TripPage /> : <GroupPage />}</LazyPage>} />
           <Route path="/friends/:friendId" element={<LazyPage><FriendPage /></LazyPage>} />
-          <Route path="/settlements" element={<Navigate to="/?settle=1" replace />} />
+          <Route path="/settlements" element={<Navigate to="/?view=all&settle=1" replace />} />
           <Route path="/reconciliation" element={<LazyPage><ReconciliationPage /></LazyPage>} />
         </Route>
         <Route path="/join/*" element={<Navigate to="/" replace />} />
@@ -87,6 +92,7 @@ function AuthShell({ joining = false }: { joining?: boolean }) {
         {/* An invitation is finished where it was opened; the notice follows once signed in. */}
         {!joining && <MovedNotice signedIn={false} />}
         <section className="auth-intro" aria-labelledby="auth-title">
+          {POSTCARD && <div className="auth-poster" style={{ backgroundColor: SCENE_COLOR.beach }}><TripScene scene="beach" /></div>}
           <p className="eyebrow">Private shared ledger</p>
           <h1 id="auth-title">{joining ? "You’re invited to FairShare." : "Settle the trip, keep the friendship."}</h1>
           <p>{joining ? "Sign in or create your account. Your invitation securely connects it to the person your host selected, then you’ll see the shared trips you belong to." : "FairShare is invitation-only. Sign in with the account that received your invitation."}</p>

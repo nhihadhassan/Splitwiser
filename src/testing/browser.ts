@@ -52,7 +52,7 @@ class FakeNode {
   parentNode: FakeNode | null = null;
   ownerDocument: unknown = null;
   nodeValue = "";
-  style = {};
+  style = { setProperty() {} };
   attributes = new Map<string, string>();
   namespaceURI = "http://www.w3.org/1999/xhtml";
   [key: string]: unknown;

@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useStore } from "../store";
 import {
   buildLedger,
@@ -15,32 +15,21 @@ import { ExpenseList } from "../components/ExpenseList";
 import { DeferredAddExpenseModal, preloadAddExpenseModal } from "../components/DeferredAddExpenseModal";
 import { tripDates } from "../utils/dates";
 import { SettleUpModal } from "../components/SettleUpModal";
-import { GroupModal } from "../components/GroupModal";
 import { GroupBadge } from "../components/Icons";
+import { GroupSettings } from "../components/GroupSettings";
 import { SocialThread } from "../components/SocialThread";
-import { ConfirmDialog, TextPromptDialog } from "../components/Dialog";
-import { Modal } from "../components/Modal";
 import { NotFoundPage } from "./NotFoundPage";
-
-type LifecycleDialog =
-  | { type: "delete" | "close" | "reopen" }
-  | { type: "close-unreconciled"; message: string }
-  | null;
 
 const GROUP_TABS = ["overview", "expenses", "discussion"] as const;
 type GroupTab = (typeof GROUP_TABS)[number];
 
 export function GroupPage() {
   const { groupId } = useParams();
-  const { state, dispatch, peopleById, currentPersonId, session } = useStore();
-  const navigate = useNavigate();
+  const { state, peopleById, currentPersonId, session } = useStore();
   const [addingExpense, setAddingExpense] = useState(false);
   const [settling, setSettling] = useState<null | { fromId: string; toId: string; amount: number }>(null);
   const [settlingBlank, setSettlingBlank] = useState(false);
-  const [editingGroup, setEditingGroup] = useState(false);
   const [activeTab, setActiveTab] = useState<GroupTab>("overview");
-  const [lifecycleError, setLifecycleError] = useState("");
-  const [lifecycleDialog, setLifecycleDialog] = useState<LifecycleDialog>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const tabsId = useId();
 
@@ -63,47 +52,6 @@ export function GroupPage() {
   for (const expense of expenses) {
     for (const split of expense.splits) {
       totalSpent.set(split.personId, (totalSpent.get(split.personId) ?? 0) + split.owes);
-    }
-  }
-
-  function deleteGroup() {
-    dispatch({ type: "deleteGroup", groupId: group!.id });
-    navigate("/");
-  }
-
-  function toggleClosed() {
-    if (!group) return;
-    setLifecycleDialog({ type: group.status === "closed" ? "reopen" : "close" });
-  }
-
-  function closeGroup(allowUnreconciled: boolean) {
-    try {
-      dispatch({ type: "setTripStatus", groupId: group!.id, status: "closed", allowUnreconciled });
-      setLifecycleError("");
-      setLifecycleDialog(null);
-    } catch (error) {
-      const message = error instanceof Error
-        ? error.message
-        : allowUnreconciled
-          ? "This trip could not be closed."
-          : "This group could not be closed.";
-      if (!allowUnreconciled && /resolve reconciliation/i.test(message)) {
-        setLifecycleDialog({ type: "close-unreconciled", message });
-        return;
-      }
-      setLifecycleError(message);
-      setLifecycleDialog(null);
-    }
-  }
-
-  function reopenGroup(reason: string) {
-    try {
-      dispatch({ type: "setTripStatus", groupId: group!.id, status: "open", reason });
-      setLifecycleError("");
-      setLifecycleDialog(null);
-    } catch (error) {
-      setLifecycleError(error instanceof Error ? error.message : "This group could not be reopened.");
-      setLifecycleDialog(null);
     }
   }
 
@@ -161,7 +109,6 @@ export function GroupPage() {
             </button>
           ))}
         </div>
-        {lifecycleError && <div className="form-error lifecycle-error" role="alert">{lifecycleError}</div>}
         <section
           id={`${tabsId}-overview-panel`}
           className="group-overview"
@@ -266,19 +213,7 @@ export function GroupPage() {
 
         {session.capabilities.manageAllGroups && <div className="rail-card">
           <h2>Group settings</h2>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
-            <button className="btn btn-secondary" disabled={group.status === "closed"} onClick={() => setEditingGroup(true)}>
-              Edit group
-            </button>
-            <button className="btn btn-secondary" onClick={toggleClosed}>
-              {group.status === "closed"
-                ? `Reopen ${group.type === "trip" ? "trip" : "group"}`
-                : `Close ${group.type === "trip" ? "trip" : "group"}`}
-            </button>
-            <button className="btn-link-danger" onClick={() => setLifecycleDialog({ type: "delete" })}>
-              Delete group
-            </button>
-          </div>
+          <GroupSettings group={group} />
         </div>}
       </aside>
 
@@ -291,93 +226,6 @@ export function GroupPage() {
       {settling && (
         <SettleUpModal groupId={group.id} prefill={settling} onClose={() => setSettling(null)} />
       )}
-      {editingGroup && <GroupModal group={group} onClose={() => setEditingGroup(false)} />}
-      {lifecycleDialog?.type === "delete" && (
-        <DeleteGroupDialog
-          name={group.name}
-          type={group.type === "trip" ? "trip" : "group"}
-          expenseCount={expenses.length}
-          settlementCount={settlements.length}
-          onCancel={() => setLifecycleDialog(null)}
-          onConfirm={deleteGroup}
-        />
-      )}
-      {lifecycleDialog?.type === "close" && (
-        <ConfirmDialog
-          title={`Close this ${group.type === "trip" ? "trip" : "group"}?`}
-          description={group.type === "trip"
-            ? "Confirm repayments are settled before closing. If reconciliation still has open items, you will be asked before they are locked."
-            : "Its ledger will become read-only until the group is reopened."}
-          confirmLabel={`Close ${group.type === "trip" ? "trip" : "group"}`}
-          onCancel={() => setLifecycleDialog(null)}
-          onConfirm={() => closeGroup(false)}
-        />
-      )}
-      {lifecycleDialog?.type === "close-unreconciled" && (
-        <ConfirmDialog
-          title="Close with unfinished reconciliation?"
-          description="This trip still has unfinished reconciliation items. Closing it will lock them until you reopen the trip."
-          confirmLabel="Close anyway"
-          tone="danger"
-          onCancel={() => {
-            setLifecycleError(lifecycleDialog.message);
-            setLifecycleDialog(null);
-          }}
-          onConfirm={() => closeGroup(true)}
-        />
-      )}
-      {lifecycleDialog?.type === "reopen" && (
-        <TextPromptDialog
-          title={`Reopen this ${group.type === "trip" ? "trip" : "group"}`}
-          description="Add a reason for the activity history before making the ledger editable again."
-          label="Reason for reopening"
-          confirmLabel="Reopen"
-          onCancel={() => setLifecycleDialog(null)}
-          onConfirm={reopenGroup}
-        />
-      )}
     </>
-  );
-}
-
-function DeleteGroupDialog({
-  name,
-  type,
-  expenseCount,
-  settlementCount,
-  onCancel,
-  onConfirm,
-}: {
-  name: string;
-  type: "trip" | "group";
-  expenseCount: number;
-  settlementCount: number;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const [confirmation, setConfirmation] = useState("");
-  const confirmationInput = useRef<HTMLInputElement>(null);
-  const title = `Permanently delete ${type}?`;
-  return (
-    <Modal
-      title={title}
-      description={`This permanently deletes “${name}”, its ${expenseCount} expense${expenseCount === 1 ? "" : "s"}, ${settlementCount} payment${settlementCount === 1 ? "" : "s"}, and reconciliation links to those expenses. This cannot be undone. Close the ${type} to keep its history.`}
-      tone="danger"
-      onClose={onCancel}
-      initialFocusRef={confirmationInput}
-      footer={(
-        <>
-          <button className="btn btn-secondary" type="button" onClick={onCancel}>Cancel</button>
-          <button className="btn btn-danger" type="button" onClick={onConfirm} disabled={confirmation !== name}>
-            Permanently delete {type}
-          </button>
-        </>
-      )}
-    >
-      <label className="field">
-        <span>Type <strong>{name}</strong> to confirm</span>
-        <input ref={confirmationInput} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" />
-      </label>
-    </Modal>
   );
 }

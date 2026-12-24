@@ -30,22 +30,54 @@ export function keepUnfinishedLine(accountId: string, groupId: string, line: str
   }
 }
 
+/** On sign-out. */
 export function forgetUnfinishedLines(accountId: string) {
   try {
     localStorage.removeItem(key(accountId));
+    localStorage.removeItem(lastGroupKey(accountId));
   } catch {
     // Blocked storage has nothing to forget.
   }
 }
 
+const openGroups = (state: AppState, personId: string) => state.groups.filter((group) => group.status !== "closed" && group.memberIds.includes(personId));
+
+/** The trip happening today. */
+function tripToday(groups: Group[]): Group | undefined {
+  const day = today();
+  return groups.filter((group) => group.startDate && group.endDate && group.startDate <= day && day <= group.endDate)
+    .sort((a, b) => b.startDate!.localeCompare(a.startDate!))[0];
+}
+
 /** Where a new cost most likely belongs: today's trip, else wherever this person last added one. */
 export function likelyGroupId(state: AppState, personId: string): string {
-  const open = state.groups.filter((group) => group.status !== "closed" && group.memberIds.includes(personId));
-  const day = today();
-  const now = open.filter((group) => group.startDate && group.endDate && group.startDate <= day && day <= group.endDate)
-    .sort((a: Group, b: Group) => b.startDate!.localeCompare(a.startDate!))[0];
+  const open = openGroups(state, personId);
+  const now = tripToday(open);
   if (now) return now.id;
   const last = state.expenses.filter((expense) => expense.createdBy === personId).sort((a, b) => b.createdAt - a.createdAt)[0];
   if (last) return open.some((group) => group.id === last.groupId) ? last.groupId! : "";
   return open.length === 1 ? open[0].id : "";
+}
+
+const lastGroupKey = (accountId: string) => `fairshare:last-group:${accountId}`;
+
+export function rememberGroup(accountId: string, groupId: string) {
+  try {
+    localStorage.setItem(lastGroupKey(accountId), groupId);
+  } catch {
+    // Blocked storage only means the app opens on another group.
+  }
+}
+
+/** The group the app opens on: today's trip, the one last opened, the next trip, then the newest. */
+export function homeGroup(state: AppState, personId: string, accountId: string): Group | undefined {
+  const open = openGroups(state, personId);
+  let last: string | null = null;
+  try {
+    last = localStorage.getItem(lastGroupKey(accountId));
+  } catch {
+    // Fall through to the next guess.
+  }
+  const next = open.filter((group) => (group.startDate ?? "") > today()).sort((a, b) => a.startDate!.localeCompare(b.startDate!))[0];
+  return tripToday(open) ?? open.find((group) => group.id === last) ?? next ?? [...open].sort((a, b) => b.createdAt - a.createdAt)[0];
 }

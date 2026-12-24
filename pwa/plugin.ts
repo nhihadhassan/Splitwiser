@@ -11,8 +11,13 @@ export function pagePattern(sources: string[]): RegExp {
   return new RegExp(`^(?:/|${pages.join("|")})$`);
 }
 
-export function filesToKeep(bundled: string[]): string[] {
-  return [...STATIC_FILES, ...bundled.filter((name) => /^assets\/.+\.(?:js|css|woff2)$/.test(name)).map((name) => `/${name}`).sort()];
+export type Look = "postcard" | "ledger";
+
+/** Typefaces only the other design uses. */
+const OTHER_FONTS: Record<Look, RegExp> = { postcard: /\/(?:geist|source-serif)[^/]*\.woff2$/, ledger: /\/(?:onest|unbounded)[^/]*\.woff2$/ };
+
+export function filesToKeep(bundled: string[], look: Look): string[] {
+  return [...STATIC_FILES, ...bundled.filter((name) => /^assets\/.+\.(?:js|css|woff2)$/.test(name) && !OTHER_FONTS[look].test(name)).map((name) => `/${name}`).sort()];
 }
 
 export function workerSource(options: { build: number; files: string[]; pages: RegExp }): string {
@@ -23,14 +28,14 @@ export function workerSource(options: { build: number; files: string[]; pages: R
 }
 
 /** Writes /sw.js after a build: the offline worker, or the one that removes it. */
-export function offlineApp({ build, enabled }: { build: number; enabled: boolean }): Plugin {
+export function offlineApp({ build, enabled, look }: { build: number; enabled: boolean; look: Look }): Plugin {
   return {
     name: "offline-app",
     apply: "build",
     writeBundle({ dir }, bundle) {
       const { rewrites } = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8")) as { rewrites: { source: string }[] };
       writeFileSync(resolve(dir!, "sw.js"), enabled
-        ? workerSource({ build, files: filesToKeep(Object.keys(bundle)), pages: pagePattern(rewrites.map((rewrite) => rewrite.source)) })
+        ? workerSource({ build, files: filesToKeep(Object.keys(bundle), look), pages: pagePattern(rewrites.map((rewrite) => rewrite.source)) })
         : readFileSync(new URL("./remove-worker.js", import.meta.url), "utf8"));
     },
   };

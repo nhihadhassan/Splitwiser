@@ -58,11 +58,19 @@ function run(source: string, phone: ReturnType<typeof device>, site: { files: Re
   return { emit, ask, fetched, skipWaiting, unregister };
 }
 
-const bundle = (name: string) => [`assets/index-${name}.js`, "assets/shared-1.js", "assets/geist-1.woff2", "assets/photo-1.png"];
-const worker = (build: number, name = String(build)) => workerSource({ build, pages, files: filesToKeep(bundle(name)) });
+const bundle = (name: string) => [`assets/index-${name}.js`, "assets/shared-1.js", "assets/onest-1.woff2", "assets/geist-1.woff2", "assets/photo-1.png"];
+const worker = (build: number, name = String(build)) => workerSource({ build, pages, files: filesToKeep(bundle(name), "postcard") });
 const siteFor = (name: string) => ({
   online: true,
-  files: Object.fromEntries([...filesToKeep(bundle(name)).map((path) => [path, `${path} of ${name}`]), ["/", `<script src="/assets/index-${name}.js"></script> page ${name}`]]),
+  files: Object.fromEntries([...filesToKeep(bundle(name), "postcard").map((path) => [path, `${path} of ${name}`]), ["/", `<script src="/assets/index-${name}.js"></script> page ${name}`]]),
+});
+
+describe("typefaces", () => {
+  it("keeps only the ones the chosen design uses", () => {
+    const fonts = (look: "postcard" | "ledger") => filesToKeep(["assets/onest-latin-1.woff2", "assets/unbounded-latin-1.woff2", "assets/geist-latin-1.woff2", "assets/source-serif-4-latin-1.woff2"], look).filter((file) => file.endsWith(".woff2"));
+    expect(fonts("postcard")).toEqual(["/assets/onest-latin-1.woff2", "/assets/unbounded-latin-1.woff2"]);
+    expect(fonts("ledger")).toEqual(["/assets/geist-latin-1.woff2", "/assets/source-serif-4-latin-1.woff2"]);
+  });
 });
 
 describe("the offline worker", () => {
@@ -76,7 +84,7 @@ describe("the offline worker", () => {
       expect(await app.ask(path, { mode: "navigate" }), path).toContain("page 1");
     }
     expect(await app.ask("/assets/shared-1.js")).toContain("shared-1.js");
-    expect(await app.ask("/assets/geist-1.woff2")).toContain("geist");
+    expect(await app.ask("/assets/onest-1.woff2")).toContain("onest");
     for (const path of ["/privacy.html", "/terms.html", "/nowhere", "/groups/a/b", "/sw.js"]) {
       expect(await app.ask(path, { mode: "navigate" }), path).toBeNull();
     }
@@ -164,7 +172,7 @@ describe("the installable app", () => {
     expect(manifest).toMatchObject({ id: "/", start_url: "/", scope: "/", display: "standalone" });
     expect(manifest.icons.some((icon) => icon.purpose === "maskable")).toBe(true);
     for (const { src } of manifest.icons) expect(existsSync(`public${src}`), src).toBe(true);
-    for (const path of filesToKeep([]).slice(1)) expect(existsSync(`public${path}`), path).toBe(true);
+    for (const path of filesToKeep([], "postcard").slice(1)) expect(existsSync(`public${path}`), path).toBe(true);
     expect(readFileSync("index.html", "utf8")).toContain('rel="manifest"');
   });
 

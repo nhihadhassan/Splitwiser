@@ -7,6 +7,9 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { legacyHashDestination } from "./routing";
 import "./styles.css";
 import "./cloud.css";
+import "./design/fonts.css";
+import "./design/postcard.css";
+import { applyLook } from "./design/look";
 
 const legacyDestination = legacyHashDestination(
   window.location.pathname,
@@ -15,6 +18,7 @@ const legacyDestination = legacyHashDestination(
 );
 if (legacyDestination) window.history.replaceState(null, "", legacyDestination);
 
+applyLook();
 // Outside React, so a page that fails to display can still be updated.
 startAppShell();
 
