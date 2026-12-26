@@ -954,9 +954,35 @@
   font-size: 14px;
 }
 
-.places-toggle {
-  width: 100%;
+.places-tools {
+  display: flex;
+  gap: 10px;
   margin-top: 12px;
+}
+
+.places-tools .places-toggle {
+  flex: 1;
+}
+
+.save-map {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.save-map p {
+  margin: 0;
+}
+
+.map-me {
+  width: 20px;
+  height: 20px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: #1f6feb;
+  box-shadow: 0 0 0 6px rgb(31 111 235 / 25%);
 }
 
 .places-map {

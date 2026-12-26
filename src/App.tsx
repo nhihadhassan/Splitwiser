@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-
 import { accountIdFrom } from "./accountId";
 import { clearOfflineAccount, lastAccount, lockOfflineAccount, rememberAccount } from "./offline";
 import { useAmountsHidden } from "./hiddenAmounts";
+import { removeAllAreas } from "./mapArea";
 import { signInKey } from "./signInKey";
 import { StoreProvider, useStore } from "./store";
 import { Layout } from "./components/Layout";
@@ -216,6 +217,7 @@ export function AuthenticatedProduct() {
       await signOut(sessionId ? { sessionId } : undefined);
       rememberAccount(null);
       turnLockOff(userId);
+      await removeAllAreas().catch(() => undefined);
       await clearOfflineAccount(userId).catch(() => undefined);
     } finally {
       signingOut.current = null;

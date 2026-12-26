@@ -8,8 +8,10 @@ import { DeferredMap } from "../components/DeferredMap";
 import { ConfirmDialog } from "../components/Dialog";
 import { CategoryIcon } from "../components/Icons";
 import { Modal } from "../components/Modal";
+import { SaveMapArea } from "../components/SaveMapArea";
 import { OpenLink, StayCard } from "../components/StayCard";
 import { TripItemForm } from "../components/TripItemForm";
+import { distanceKm, distanceText, type Spot } from "../mapArea";
 import { uid, useStore } from "../store";
 import { tripLink } from "../tripViews";
 import type { Group, TripItem, TripItemKind, TripMark } from "../types";
@@ -56,6 +58,20 @@ export function PlacesView({ group }: { group: Group }) {
   const wanted = places.filter((place) => !place.doneBy.length);
   const been = places.filter((place) => place.doneBy.length);
   const onMap = [...stays, ...places].filter((item) => item.lat != null && item.lng != null);
+  const [me, setMe] = useState<Spot | null>(null);
+  const [finding, setFinding] = useState<"" | "looking" | string>("");
+  const away = (item: TripItem) => (me && item.lat != null && item.lng != null ? distanceKm(me, { lat: item.lat, lng: item.lng }) : null);
+  const byDistance = (list: TripItem[]) => (me ? [...list].sort((a, b) => (away(a) ?? Infinity) - (away(b) ?? Infinity)) : list);
+  // Asked for only on this tap, kept only while this page is open, and sent nowhere.
+  function findMe() {
+    if (me) return setMe(null);
+    setFinding("looking");
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => { setMe({ lat: coords.latitude, lng: coords.longitude }); setFinding(""); },
+      ({ code }) => setFinding(code === 1 ? "Your phone keeps your location from FairShare. You can allow it in your phone's settings." : "Your phone could not find where you are. Try again outside."),
+      { timeout: 15_000, maximumAge: 60_000 },
+    );
+  }
   const near = onMap[0] && { lat: onMap[0].lat!, lng: onMap[0].lng! };
   const selected = open && "id" in open ? items.find((item) => item.id === open.id) : undefined;
 
@@ -107,7 +123,7 @@ export function PlacesView({ group }: { group: Group }) {
           <span className={`activity-icon activity-icon-${place.category ?? "other"}`}><CategoryIcon category={place.category ?? "other"} size={22} /></span>
           <span className="trip-what">
             <strong>{place.title}</strong>
-            <small>{[day, source, place.address].filter(Boolean).join(" · ") || `Added by ${place.createdBy === currentPersonId ? "you" : peopleById.get(place.createdBy)?.name ?? "someone"}`}</small>
+            <small>{[away(place) !== null && distanceText(away(place)!), day, source, place.address].filter(Boolean).join(" · ") || `Added by ${place.createdBy === currentPersonId ? "you" : peopleById.get(place.createdBy)?.name ?? "someone"}`}</small>
           </span>
           {votes.length > 0 && <span className="place-faces" aria-hidden="true">{votes.slice(0, 3).map((person) => <Avatar key={person!.id} person={person} size={26} />)}</span>}
         </button>
@@ -141,16 +157,24 @@ export function PlacesView({ group }: { group: Group }) {
         <p className="places-hint">Airbnb and Booking links become a stay. Google Maps, TikTok and Instagram links become a place everyone can vote on.</p>
       )}
 
-      {onMap.length > 0 && <button type="button" className="btn btn-secondary places-toggle" aria-expanded={showMap} onClick={() => setShowMap(!showMap)}>{showMap ? "Hide the map" : `Show ${onMap.length} on the map`}</button>}
+      {onMap.length > 0 && (
+        <div className="places-tools">
+          <button type="button" className="btn btn-secondary places-toggle" aria-expanded={showMap} onClick={() => setShowMap(!showMap)}>{showMap ? "Hide the map" : `Show ${onMap.length} on the map`}</button>
+          {"geolocation" in navigator && <button type="button" className="btn btn-secondary" aria-pressed={me !== null} disabled={finding === "looking"} onClick={findMe}>{finding === "looking" ? "Finding you…" : "Near me"}</button>}
+        </div>
+      )}
+      {finding && finding !== "looking" && <p role="alert">{finding}</p>}
       {showMap && onMap.length > 0 && (
         <>
           <DeferredMap
+            me={me ?? undefined}
             pins={onMap.map((item) => ({ id: item.id, title: item.title, stay: item.kind === "stay", category: item.kind === "stay" ? "lodging" : item.category ?? "other", lat: item.lat!, lng: item.lng! }))}
             onPin={(id) => {
               const item = items.find((entry) => entry.id === id);
               if (item) setOpen({ what: "place", id });
             }}
           />
+          <SaveMapArea key={group.id} groupId={group.id} spots={onMap.map((item) => ({ lat: item.lat!, lng: item.lng! }))} />
           {onMap.length < stays.length + places.length && <p className="places-hint">{stays.length + places.length - onMap.length} more without a pin. Edit one to find it on the map.</p>}
         </>
       )}
@@ -167,13 +191,13 @@ export function PlacesView({ group }: { group: Group }) {
       {wanted.length > 0 && (
         <section aria-labelledby="wanted-title">
           <div className="trip-heading"><h2 id="wanted-title">Want to go</h2></div>
-          <ul className="place-list">{wanted.map(row)}</ul>
+          <ul className="place-list">{byDistance(wanted).map(row)}</ul>
         </section>
       )}
       {been.length > 0 && (
         <section aria-labelledby="been-title">
           <div className="trip-heading"><h2 id="been-title">Been there</h2></div>
-          <ul className="place-list">{been.map(row)}</ul>
+          <ul className="place-list">{byDistance(been).map(row)}</ul>
         </section>
       )}
 

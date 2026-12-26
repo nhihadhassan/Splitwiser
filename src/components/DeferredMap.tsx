@@ -3,6 +3,9 @@ import { Component, lazy, Suspense, useState, type ComponentProps, type ReactNod
 const load = () => import("./PlacesMap");
 let PlacesMap = lazy(load);
 
+/** Also after an update, whose map files have new names. */
+export const keepMapCode = () => load().then((module) => module.keepMapFiles());
+
 const MESSAGE = "The map needs internet. Everything in your list still works.";
 
 /** The map is not kept on the phone, so without internet it cannot even be fetched. */

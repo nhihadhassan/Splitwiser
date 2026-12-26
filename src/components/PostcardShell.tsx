@@ -2,6 +2,7 @@ import { useAuth, useClerk } from "@clerk/react";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { hideAmounts, useAmountsHidden } from "../hiddenAmounts";
+import { savedAreas } from "../mapArea";
 import { homeGroup } from "../quickAdd";
 import { tripIsOver } from "../recap";
 import { useStore } from "../store";
@@ -11,6 +12,7 @@ import { Avatar } from "./Avatar";
 import { preloadAddExpenseModal } from "./DeferredAddExpenseModal";
 import { NavIcon, SignOutIcon } from "./Icons";
 import { GoogleReadingModal } from "./GoogleReadingModal";
+import { keepMapCode } from "./DeferredMap";
 import { canInstall } from "./InstallModal";
 import { Modal } from "./Modal";
 import { PayPalModal } from "./PayPalModal";
@@ -33,7 +35,10 @@ export function PostcardNav({ openGroupId, unread, onAdd }: { openGroupId?: stri
 
   // Fetched once things settle, so the add sheet still opens if the internet goes.
   useEffect(() => {
-    const timer = window.setTimeout(preloadAddExpenseModal, 2_000);
+    const timer = window.setTimeout(() => {
+      preloadAddExpenseModal();
+      if (navigator.onLine && Object.keys(savedAreas()).length) void keepMapCode().catch(() => undefined);
+    }, 2_000);
     return () => window.clearTimeout(timer);
   }, []);
   const waiting = group ? unread[group.id] ?? 0 : 0;
