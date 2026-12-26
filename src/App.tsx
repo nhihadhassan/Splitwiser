@@ -1,7 +1,9 @@
 import { ClerkProvider, SignIn, useAuth, useClerk } from "@clerk/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { accountIdFrom } from "./accountId";
 import { clearOfflineAccount, lastAccount, lockOfflineAccount, rememberAccount } from "./offline";
+import { signInKey } from "./signInKey";
 import { StoreProvider, useStore } from "./store";
 import { Layout } from "./components/Layout";
 import { MovedNotice } from "./components/MovedNotice";
@@ -153,7 +155,7 @@ function useSignInRetry(status: string | undefined) {
 }
 
 export function AuthenticatedProduct() {
-  const { isLoaded, isSignedIn, userId, sessionId, getToken, signOut } = useAuth();
+  const { isLoaded, isSignedIn, userId: clerkId, sessionClaims, sessionId, getToken, signOut } = useAuth();
   const { status } = useClerk();
   const { pathname } = useLocation();
   const previousAccount = useRef<string | null>(null);
@@ -162,10 +164,16 @@ export function AuthenticatedProduct() {
   const [gaveUp, setGaveUp] = useState(() => !navigator.onLine);
   useSignInRetry(status);
 
+  // The token can be missing for a moment while it is renewed, so the answer is kept for the session.
+  const identified = useRef<{ sessionId: string; accountId: string } | null>(null);
+  const foundId = isLoaded && isSignedIn ? accountIdFrom(sessionClaims ?? { sub: clerkId }, signInKey()) : null;
+  if (foundId && sessionId) identified.current = { sessionId, accountId: foundId };
+  const userId = foundId ?? (isSignedIn && identified.current?.sessionId === sessionId ? identified.current.accountId : null);
+
   const signedIn = Boolean(isLoaded && isSignedIn && userId);
   // Without internet the library can say "signed out" just because it could not
   // ask. Believing that would delete the saved ledger.
-  const signedOut = isLoaded && !signedIn && status !== "degraded";
+  const signedOut = Boolean(isLoaded && !isSignedIn && status !== "degraded");
   const unsure = !signedIn && !signedOut;
 
   useEffect(() => {
@@ -261,8 +269,7 @@ function ClerkProduct({ publishableKey }: { publishableKey: string }) {
 }
 
 export default function App() {
-  const publishableKey = import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-    ?? import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
+  const publishableKey = signInKey();
   if (!publishableKey) {
     if (import.meta.env.PROD) {
       return (
