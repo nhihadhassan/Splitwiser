@@ -2023,3 +2023,87 @@
     display: none;
   }
 }
+
+/* ---- Daily budget ---- */
+
+.day-budget {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  border-radius: 18px;
+  padding: 14px;
+  color: var(--ink);
+  background: var(--card);
+}
+
+.day-budget p {
+  margin: 0;
+}
+
+.day-budget > .btn {
+  justify-self: start;
+}
+
+.day-budget-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.day-budget-head small,
+.day-budget-total {
+  display: block;
+}
+
+.day-budget-head .link-button {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.day-budget-total {
+  font-family: var(--font-title);
+  font-size: 26px;
+  overflow-wrap: anywhere;
+}
+
+.day-budget progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--ink);
+}
+
+.day-budget ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.day-budget li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.day-budget-form {
+  display: grid;
+  gap: 10px;
+}
+
+.day-budget-start {
+  display: grid;
+  gap: 6px;
+}
+
+.day-budget-row {
+  display: grid;
+  grid-template-columns: 1fr minmax(110px, 40%);
+  align-items: center;
+  gap: 12px;
+}
+
+.day-budget-sum {
+  font-weight: 700;
+}

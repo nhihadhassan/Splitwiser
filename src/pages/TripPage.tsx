@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Confetti, useAllSquare } from "../components/AllSquare";
 import { Avatar } from "../components/Avatar";
+import { DailyBudgetCard } from "../components/DailyBudgetCard";
 import { DeferredAddExpenseModal } from "../components/DeferredAddExpenseModal";
 import { DeferredMap } from "../components/DeferredMap";
 import { ExpenseList } from "../components/ExpenseList";
@@ -167,6 +168,7 @@ function TripHome({ group, expenses, settlements }: { group: Group; expenses: Ex
       </section>
 
       <NextUp group={group} />
+      <DailyBudgetCard group={group} expenses={expenses} />
 
       <section aria-labelledby="latest-title">
         <div className="trip-heading">
