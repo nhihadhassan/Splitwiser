@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { UserButton } from "@clerk/react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { matchPath, NavLink, Outlet, useLocation } from "react-router-dom";
 import { hasReachedCloud, useStore } from "../store";
 import { useRefreshRates } from "../fx";
 import { balancesWith, buildLedgersByCurrency } from "../utils/balances";
@@ -53,6 +53,11 @@ export function Layout() {
   })), [currentPersonId, state]);
 
   const me = peopleById.get(currentPersonId);
+  // A cost added from a trip or a friend's page belongs there.
+  const openGroupId = matchPath("/groups/:id", pathname)?.params.id;
+  const openGroup = state.groups.find((group) => group.id === openGroupId && group.status !== "closed");
+  const openFriendId = matchPath("/friends/:id", pathname)?.params.id;
+  const openFriend = openFriendId !== currentPersonId && openFriendId ? peopleById.get(openFriendId) : undefined;
   const showGlobalAddExpense = ["/", "/activity", "/groups", "/reconciliation"].includes(pathname);
 
   return (
@@ -219,7 +224,7 @@ export function Layout() {
 
       {addingFriend && <AddFriendModal onClose={() => setAddingFriend(false)} />}
       {addingGroup && <GroupModal onClose={() => setAddingGroup(false)} />}
-      {addingExpense && <DeferredAddExpenseModal onClose={() => setAddingExpense(false)} />}
+      {addingExpense && <DeferredAddExpenseModal groupId={openGroup?.id} friendId={openFriend?.id} onClose={() => setAddingExpense(false)} />}
       {inviting && <InvitationModal onClose={() => setInviting(false)} />}
       {installing && <InstallModal onClose={() => setInstalling(false)} />}
     </>

@@ -69,6 +69,7 @@ async function open(expense?: Expense) {
     saveExpense: async (action: { expense: Expense }) => { dispatched.push(action.expense); },
   };
   await act(async () => root.render(<AddExpenseModal onClose={() => undefined} groupId="group-coast" expense={expense} />));
+  if (browser.text().includes("All details")) await click("All details");
 }
 
 async function save() {

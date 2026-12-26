@@ -1,20 +1,23 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Expense, ExpenseSplit, FxSnapshot, ReceiptAttachment, SplitMethod } from "../types";
 import { useAppShell } from "../appShell";
 import { saveReader } from "../receiptReader";
 import { uid, useStore, type NewPhoto } from "../store";
 import { centsToInput, formatMoney, parseMoney, percentageInputsFromAmounts, splitByWeights, splitEqually } from "../utils/money";
-import { CATEGORIES, CATEGORY_META, normalizeExpenseCategory, type SelectableExpenseCategory } from "../utils/categories";
+import { CATEGORIES, CATEGORY_META, guessCategory, normalizeExpenseCategory, type SelectableExpenseCategory } from "../utils/categories";
 import {
-  cardRate, convertMinor, currencyPrefix, ENTRY_CURRENCIES, expenseCurrency, formatRate, groupCurrency,
+  cardRate, convertMinor, currencyLabel, currencyPrefix, ENTRY_CURRENCIES, expenseCurrency, formatRate, groupCurrency,
   hasOriginalSplits, identityFx, isForeign, normalizedCurrency, parseRate, rateSource, shareProportionally, splitsFromOriginals,
 } from "../utils/currency";
 import { useRate } from "../fx";
 import { CategoryIcon } from "./Icons";
-import { today } from "../utils/dates";
+import { monthDay, today, yesterday } from "../utils/dates";
+import { readQuickLine } from "../utils/quickLine";
+import { keepUnfinishedLine, likelyGroupId, unfinishedLine } from "../quickAdd";
 import { Modal } from "./Modal";
 import { Avatar } from "./Avatar";
 import { DatePicker } from "./DatePicker";
+import { QuickAdd } from "./QuickAdd";
 import type { ParsedReceipt } from "../receiptOcr";
 
 const METHOD_LABELS: { id: SplitMethod; label: string }[] = [
@@ -56,11 +59,12 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   const saveInProgress = useRef(false);
   // A photo already chosen for this cost that has not been sent yet.
   const waitingPhoto = photos.waiting.find((photo) => photo.expenseId === expense?.id);
-  const initialGroupId = expense?.groupId ?? groupId ?? "";
-  const splitTemplate = expense ?? [...state.expenses]
+  // Settled once: a refresh while the form is open must not move the cost or change its split.
+  const [initialGroupId] = useState(() => expense ? expense.groupId ?? "" : groupId ?? (friendId ? "" : likelyGroupId(state, currentPersonId)));
+  const [splitTemplate] = useState(() => expense ?? [...state.expenses]
     .filter((item) => item.groupId === (initialGroupId || null))
     .sort((a, b) => b.createdAt - a.createdAt)
-    .find((item) => item.splitMethod === "equally" || item.splitMethod === "percentage" || item.splitMethod === "shares");
+    .find((item) => item.splitMethod === "equally" || item.splitMethod === "percentage" || item.splitMethod === "shares"));
 
   // Set when this cost was entered abroad with its shares; its form then speaks that currency.
   const originals = expense && isForeign(expense) && hasOriginalSplits(expense) ? expense : undefined;
@@ -86,7 +90,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   const [payerId, setPayerId] = useState<string>(
     () => {
       const payers = expense?.splits.filter((split) => split.paid > 0) ?? [];
-      return payers.length > 1 ? "" : payers[0]?.personId ?? currentPersonId;
+      return payers.length > 1 ? "" : payers[0]?.personId ?? defaultPayer(initialGroupId);
     },
   );
   const [paidAmounts, setPaidAmounts] = useState(() => Object.fromEntries(
@@ -95,22 +99,11 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       return [split.personId, paid ? centsToInput(paid) : ""];
     }) ?? [],
   ));
-  const [method, setMethod] = useState<SplitMethod>(expense?.splitMethod === "adjustment" ? "exact" : expense?.splitMethod ?? splitTemplate?.splitMethod ?? "equally");
+  const [method, setMethod] = useState<SplitMethod>(expense?.splitMethod === "adjustment" ? "exact" : expense?.splitMethod ?? startingMethod(defaultPeople(initialGroupId), initialGroupId));
   const [splitEdited, setSplitEdited] = useState(false);
   const [participants, setParticipants] = useState<Set<string>>(() => {
     if (expense) return new Set(expense.splits.map((s) => s.personId));
-    if (initialGroupId) {
-      const g = state.groups.find((g) => g.id === initialGroupId);
-      if (g) return new Set(g.memberIds);
-    }
-    if (friendId) return new Set([currentPersonId, friendId]);
-    const recent = [...state.expenses]
-      .filter((item) => item.splits.some((split) => split.personId === currentPersonId))
-      .sort((a, b) => b.createdAt - a.createdAt)
-      .flatMap((item) => item.splits.map((split) => split.personId))
-      .filter((id, index, values) => id !== currentPersonId && values.indexOf(id) === index)
-      .slice(0, 3);
-    return new Set([currentPersonId, ...recent]);
+    return defaultPeople(initialGroupId);
   });
   // per-person raw inputs for exact / percentage / shares
   const [exact, setExact] = useState<Record<string, string>>(() => initFromExpense("exact"));
@@ -125,9 +118,110 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   const [scanError, setScanError] = useState("");
   const [attachReceipt, setAttachReceipt] = useState(Boolean(expense?.receipt || waitingPhoto));
 
+  // A new cost starts as one typed line. "All details" opens the full form with the same values.
+  const [quick, setQuick] = useState(!expense);
+  const unfinishedKey = (group: string) => (friendId && !group ? `friend:${friendId}` : group);
+  const [kept, setKept] = useState(() => (expense ? "" : unfinishedLine(session.accountId, unfinishedKey(initialGroupId))));
+  const [line, setLine] = useState("");
+  const [reading, setReading] = useState(() => readLine("", initialGroupId));
+
+  // Before the first paint, so the box never shows empty.
+  useLayoutEffect(() => {
+    if (kept) typeLine(kept);
+    // Only what was waiting when the form opened.
+  }, []);
+
   useEffect(() => {
-    if (!categoryTouched && description.trim()) setCategory(normalizeExpenseCategory("other", description));
+    if (!categoryTouched) setCategory(guessCategory(description));
   }, [categoryTouched, description]);
+
+  function defaultPeople(groupId: string): Set<string> {
+    const members = state.groups.find((g) => g.id === groupId)?.memberIds;
+    if (members) return new Set(members);
+    if (friendId) return new Set([currentPersonId, friendId]);
+    const recent = [...state.expenses]
+      .filter((item) => item.splits.some((split) => split.personId === currentPersonId))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .flatMap((item) => item.splits.map((split) => split.personId))
+      .filter((id, index, values) => id !== currentPersonId && values.indexOf(id) === index)
+      .slice(0, 3);
+    return new Set([currentPersonId, ...recent]);
+  }
+
+  function defaultPayer(groupId: string): string {
+    const members = state.groups.find((g) => g.id === groupId)?.memberIds;
+    return !members || members.includes(currentPersonId) ? currentPersonId : members[0] ?? "";
+  }
+
+  /** The last cost's percentages or shares only make sense for the same people, all paying something. */
+  function startingMethod(people: Set<string>, groupId: string): SplitMethod {
+    const same = splitTemplate && splitTemplate.groupId === (groupId || null) && splitTemplate.splits.length === people.size
+      && splitTemplate.splits.every((split) => people.has(split.personId) && split.owes > 0);
+    return same ? splitTemplate.splitMethod : "equally";
+  }
+
+  function choosePeople(people: Set<string>, groupId = selectedGroupId) {
+    setParticipants(people);
+    setMethod(startingMethod(people, groupId));
+  }
+
+  function readLine(text: string, groupId: string) {
+    const members = state.groups.find((g) => g.id === groupId)?.memberIds;
+    return readQuickLine(text, {
+      people: members ? state.people.filter((person) => members.includes(person.id)) : state.people,
+      me: currentPersonId,
+      home: homeCurrency(groupId),
+    });
+  }
+
+  /** Applies only what this edit changed, so a face tapped by hand stays as it was tapped. */
+  function typeLine(text: string) {
+    const next = readLine(text, selectedGroupId);
+    setLine(text);
+    setReading(next);
+    setError("");
+    setDescription(next.description);
+    if (next.amountText !== reading.amountText) setAmountText(next.amountText);
+    if (next.currency !== reading.currency) {
+      setChosenCurrency(next.currency ?? null);
+      resetRate();
+    }
+    if (next.yesterday !== reading.yesterday) setDate(next.yesterday ? yesterday() : today());
+    const payer = next.payerId === reading.payerId ? payerId : next.payerId ?? defaultPayer(selectedGroupId);
+    setPayerId(payer);
+    if (peopleKey(next) !== peopleKey(reading)) choosePeople(peopleIn(next, selectedGroupId, payer));
+  }
+
+  const peopleKey = ({ only, except, payerId }: typeof reading) => JSON.stringify([only, except, payerId]);
+
+  function peopleIn({ only, except }: typeof reading, groupId: string, payer: string): Set<string> {
+    const people = new Set(only ?? defaultPeople(groupId));
+    for (const id of except) people.delete(id);
+    // Whoever paid is always part of the split.
+    return people.add(payer);
+  }
+
+  function changeQuickGroup(nextGroupId: string) {
+    changeGroup(nextGroupId);
+    const next = readLine(line, nextGroupId);
+    setReading(next);
+    setDescription(next.description);
+    // A bare "$" means the group's own dollars.
+    if (next.currency !== reading.currency) setChosenCurrency(next.currency ?? null);
+    const payer = next.payerId ?? defaultPayer(nextGroupId);
+    setPayerId(payer);
+    choosePeople(peopleIn(next, nextGroupId, payer), nextGroupId);
+  }
+
+  // Closing by accident, or the phone closing the app, must not lose what was typed.
+  useEffect(() => {
+    if (expense) return;
+    keepUnfinishedLine(session.accountId, unfinishedKey(selectedGroupId), line);
+  }, [line, selectedGroupId]);
+
+  function forgetLine() {
+    if (!expense) keepUnfinishedLine(session.accountId, unfinishedKey(selectedGroupId), "");
+  }
 
   function initFromExpense(forMethod: SplitMethod): Record<string, string> {
     const result: Record<string, string> = {};
@@ -298,6 +392,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   }
 
   function changeGroup(nextGroupId: string) {
+    forgetLine();
     setSelectedGroupId(nextGroupId);
     if (expense || !amountText.trim()) setStartCurrency(defaultCurrency(nextGroupId));
     resetRate();
@@ -375,8 +470,12 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     }
     if (receiptResult.date) setDate(receiptResult.date);
     if (receiptResult.merchant) {
-      setCategory(normalizeExpenseCategory("other", receiptResult.merchant));
       setCategoryTouched(false);
+    }
+    if (quick) {
+      const text = [receiptResult.merchant || description, receiptResult.totalCents ? centsToInput(receiptResult.totalCents) : amountText].filter(Boolean).join(" ");
+      setLine(text);
+      setReading(readLine(text, selectedGroupId));
     }
   }
 
@@ -404,8 +503,8 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
 
   async function save() {
     if (saveInProgress.current || preparing) return;
-    if (!description.trim()) return setError("Enter a description.");
-    if (!amountValid) return setError("Enter a valid amount greater than zero.");
+    if (!description.trim()) return setError(quick ? "Say what it was for, like “Dinner 240”." : "Enter a description.");
+    if (!amountValid) return setError(quick ? "Add how much it was, like “Dinner 240”." : "Enter a valid amount greater than zero.");
     if (activeIds.length < 2) return setError("Pick at least two people to split with.");
     if (payerId && !activeIds.includes(payerId)) return setError("The payer must be one of the participants.");
     const paid = activeIds.map((id) => payerId ? (id === payerId ? amount : 0) : parseMoney(paidAmounts[id]?.trim() || "0"));
@@ -479,8 +578,100 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       setError(reason instanceof Error ? reason.message : "This expense could not be saved.");
       return;
     }
+    forgetLine();
     onClose();
   }
+
+  function cancel() {
+    forgetLine();
+    onClose();
+  }
+
+  // Shown by both the one-line view and the full form.
+  const serviceToggle = (
+    <>
+      {currency === "BRL" && (
+        <label className="toggle-line service-toggle">
+          <input type="checkbox" role="switch" checked={service} onChange={(e) => setService(e.target.checked)} />
+          10% serviço
+        </label>
+      )}
+      {withService && amountValid && <p className="service-total">Total with service: <strong>{formatMoney(amount, currency)}</strong></p>}
+    </>
+  );
+  const ratePanel = foreign && (
+    <div className="fx-panel">
+      <p role="status">
+        {homeAmount !== null && <strong>{formatMoney(homeAmount, home)} · </strong>}
+        {rateMode === "auto" && auto.status === "loading" && "Getting the rate…"}
+        {rateMode === "auto" && auto.status === "none" && "No rate available right now. Type what your card charged, or type the rate."}
+        {rateMode === "auto" && auto.status === "ready" && `${formatRate(auto.fx.rate, currency, home)} · ${rateSource(auto.fx)}`}
+        {rateMode === "auto" && auto.status === "last-known" && `${formatRate(auto.fx.rate, currency, home)} · Last known ${rateSource(auto.fx)}`}
+        {rateMode === "saved" && keptRate && `${formatRate(keptRate.rate, currency, home)} · ${rateSource(keptRate)}`}
+        {rateMode === "card" && (fx ? `${formatRate(fx.rate, currency, home)} · ${rateSource(fx)}` : `Enter the ${home} amount on your card statement.`)}
+        {rateMode === "manual" && (fx ? `${formatRate(fx.rate, currency, home)} · ${rateSource(fx)}` : "Enter the rate.")}
+      </p>
+      <div className="quick-action-row">
+        <button type="button" className={`chip ${rateMode === "card" ? "on" : ""}`} aria-pressed={rateMode === "card"} onClick={() => setRateMode("card")}>My card charged</button>
+        <button type="button" className={`chip ${rateMode === "manual" ? "on" : ""}`} aria-pressed={rateMode === "manual"} onClick={() => setRateMode("manual")}>Type the rate</button>
+        {rateMode !== "auto" && <button type="button" className="chip" onClick={() => setRateMode("auto")}>Use the rate for this date</button>}
+      </div>
+      {rateMode === "card" && (
+        <label className="split-line">
+          <span className="name">Card charged ({home})</span>
+          <input type="text" inputMode="decimal" placeholder="0.00" value={chargedText} onChange={(e) => setCardText(e.target.value)} />
+        </label>
+      )}
+      {rateMode === "manual" && (
+        <label className="split-line">
+          <span className="name">{currencyPrefix(currency).trim()} 1 in {home}</span>
+          <input type="text" inputMode="decimal" placeholder="0.25" value={rateText} onChange={(e) => setRateText(e.target.value)} />
+        </label>
+      )}
+    </div>
+  );
+  // One line is enough while the rate looks after itself.
+  const quickRate = !foreign || !amountValid ? null
+    : rateMode === "auto" && auto.status === "loading" ? <p className="quick-rate" role="status">Getting the rate…</p>
+      : rateMode === "auto" && homeAmount !== null && fx
+        ? <p className="quick-rate" role="status"><strong>{formatMoney(homeAmount, home)}</strong> · {formatRate(fx.rate, currency, home)} · {auto.status === "last-known" && "Last known "}{rateSource(fx)}</p>
+        : ratePanel;
+  const receiptPicker = (
+    <label className="btn btn-secondary receipt-picker">
+      {scanning ? `Scanning ${Math.round(scanProgress * 100)}%` : "Choose receipt image"}
+      <input type="file" accept="image/*" capture="environment" disabled={scanning} onChange={(event) => void chooseReceipt(event.target.files?.[0])} />
+    </label>
+  );
+  const receiptDetails = (
+    <>
+      {receiptResult && (
+        <div className="receipt-suggestion">
+          <strong>Suggested details</strong>
+          <span>{receiptResult.merchant || "Merchant not found"}</span>
+          <span>{receiptResult.totalCents ? formatMoney(receiptResult.totalCents, receiptCurrency) : "Total not found"}</span>
+          <span>{receiptResult.date ?? "Date not found"}</span>
+          <button className="btn btn-secondary" type="button" onClick={useReceiptDetails}>Use these details</button>
+          {receiptResult.totalCents !== null && receiptResult.sumCents !== null && (
+            <p className="field-help">
+              {receiptResult.sumCents === receiptResult.totalCents
+                ? "The lines on the receipt add up to this total."
+                : `The lines we could read add up to ${formatMoney(receiptResult.sumCents, receiptCurrency)}, so check the total.`}
+            </p>
+          )}
+        </div>
+      )}
+      {scanError && <p className="form-error" role="alert">{scanError}{preparedReceipt && " You can still attach the photo."}</p>}
+      {(preparedReceipt || waitingPhoto || expense?.receipt) && (
+        <label className="toggle-line">
+          <input type="checkbox" checked={attachReceipt && Boolean(selectedGroupId && getToken)} onChange={(event) => setAttachReceipt(event.target.checked)} disabled={!selectedGroupId || !getToken} />
+          <span>
+            Keep the photo with this cost
+            <small className="field-help">{selectedGroupId ? "Everyone in the group can see it. Without internet, it is sent later." : "Choose a group to attach a photo."}</small>
+          </span>
+        </label>
+      )}
+    </>
+  );
 
   return (
     <Modal
@@ -489,7 +680,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       closeDisabled={saving}
       footer={
         <>
-          <button className="btn btn-secondary" type="button" onClick={onClose} disabled={saving}>
+          <button className="btn btn-secondary" type="button" onClick={cancel} disabled={saving}>
             Cancel
           </button>
           <button className="btn btn-primary" type="button" onClick={() => void save()} disabled={saving || preparing}>
@@ -502,6 +693,41 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       {saving && <span className="sr-only" role="status">Saving expense…</span>}
 
       <fieldset className="expense-form-fields" disabled={saving}>
+      {quick ? (
+        <QuickAdd
+          id={fieldId}
+          line={line}
+          onLine={typeLine}
+          onEnter={() => void save()}
+          onStartOver={kept && line === kept ? () => { setKept(""); typeLine(""); } : undefined}
+          amount={amountValid ? amount : null}
+          currency={currency}
+          currencies={currencies}
+          onCurrency={(code) => { setChosenCurrency(code); resetRate(); }}
+          category={category}
+          when={date === today() ? "Today" : date === yesterday() ? "Yesterday" : Object.values(monthDay(date)).join(" ")}
+          people={candidates}
+          included={participants}
+          owes={owes}
+          me={currentPersonId}
+          payerId={payerId}
+          onPayer={(id) => { setPayerId(id); if (!participants.has(id)) choosePeople(new Set([...participants, id])); }}
+          onToggle={(id) => choosePeople(new Set(participants.has(id) ? activeIds.filter((other) => other !== id) : [...activeIds, id]))}
+          groups={state.groups.filter((item) => item.status !== "closed")}
+          groupId={selectedGroupId}
+          onGroup={changeQuickGroup}
+          hints={[
+            ...reading.unsure.map((name) => `Not sure who “${name}” is. Tap the faces instead.`),
+            ...(reading.except.includes(payerId) ? ["Whoever paid is always part of the split."] : []),
+          ]}
+          onSplitEvenly={method === "equally" ? undefined : () => setMethod("equally")}
+          onAllDetails={() => setQuick(false)}
+          money={<>{serviceToggle}{quickRate}</>}
+          photoButton={receiptPicker}
+          photo={(receiptResult || scanError || preparedReceipt) && <div className="field receipt-field">{receiptDetails}</div>}
+        />
+      ) : (
+      <>
       <div className="field">
         <label htmlFor={`${fieldId}-description`}>Description</label>
         <input
@@ -523,7 +749,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
             value={currency}
             onChange={(e) => { setChosenCurrency(e.target.value); resetRate(); }}
           >
-            {currencies.map((code) => <option key={code} value={code}>{code === "BRL" ? "R$ BRL" : code === "CAD" ? "$ CAD" : code}</option>)}
+            {currencies.map((code) => <option key={code} value={code}>{currencyLabel(code)}</option>)}
           </select>
           <input
             id={`${fieldId}-amount`}
@@ -534,46 +760,10 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
             onChange={(e) => setAmountText(e.target.value)}
           />
         </div>
-        {currency === "BRL" && (
-          <label className="toggle-line service-toggle">
-            <input type="checkbox" role="switch" checked={service} onChange={(e) => setService(e.target.checked)} />
-            10% serviço
-          </label>
-        )}
-        {withService && amountValid && <p className="service-total">Total with service: <strong>{formatMoney(amount, currency)}</strong></p>}
+        {serviceToggle}
       </div>
 
-      {foreign && (
-        <div className="fx-panel">
-          <p role="status">
-            {homeAmount !== null && <strong>{formatMoney(homeAmount, home)} · </strong>}
-            {rateMode === "auto" && auto.status === "loading" && "Getting the rate…"}
-            {rateMode === "auto" && auto.status === "none" && "No rate available right now. Type what your card charged, or type the rate."}
-            {rateMode === "auto" && auto.status === "ready" && `${formatRate(auto.fx.rate, currency, home)} · ${rateSource(auto.fx)}`}
-            {rateMode === "auto" && auto.status === "last-known" && `${formatRate(auto.fx.rate, currency, home)} · Last known ${rateSource(auto.fx)}`}
-            {rateMode === "saved" && keptRate && `${formatRate(keptRate.rate, currency, home)} · ${rateSource(keptRate)}`}
-            {rateMode === "card" && (fx ? `${formatRate(fx.rate, currency, home)} · ${rateSource(fx)}` : `Enter the ${home} amount on your card statement.`)}
-            {rateMode === "manual" && (fx ? `${formatRate(fx.rate, currency, home)} · ${rateSource(fx)}` : "Enter the rate.")}
-          </p>
-          <div className="quick-action-row">
-            <button type="button" className={`chip ${rateMode === "card" ? "on" : ""}`} aria-pressed={rateMode === "card"} onClick={() => setRateMode("card")}>My card charged</button>
-            <button type="button" className={`chip ${rateMode === "manual" ? "on" : ""}`} aria-pressed={rateMode === "manual"} onClick={() => setRateMode("manual")}>Type the rate</button>
-            {rateMode !== "auto" && <button type="button" className="chip" onClick={() => setRateMode("auto")}>Use the rate for this date</button>}
-          </div>
-          {rateMode === "card" && (
-            <label className="split-line">
-              <span className="name">Card charged ({home})</span>
-              <input type="text" inputMode="decimal" placeholder="0.00" value={chargedText} onChange={(e) => setCardText(e.target.value)} />
-            </label>
-          )}
-          {rateMode === "manual" && (
-            <label className="split-line">
-              <span className="name">{currencyPrefix(currency).trim()} 1 in {home}</span>
-              <input type="text" inputMode="decimal" placeholder="0.25" value={rateText} onChange={(e) => setRateText(e.target.value)} />
-            </label>
-          )}
-        </div>
-      )}
+      {ratePanel}
 
       <div className="field">
         <span className="field-label" id={`${fieldId}-participants`}>People</span>
@@ -793,38 +983,12 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       <div className="field receipt-field">
         <span className="field-label">Receipt scan</span>
         <p className="field-help">The text is read on this device. Nothing is saved until you press Save.</p>
-        <label className="btn btn-secondary receipt-picker">
-          {scanning ? `Scanning ${Math.round(scanProgress * 100)}%` : "Choose receipt image"}
-          <input type="file" accept="image/*" capture="environment" disabled={scanning} onChange={(event) => void chooseReceipt(event.target.files?.[0])} />
-        </label>
-        {receiptResult && (
-          <div className="receipt-suggestion">
-            <strong>Suggested details</strong>
-            <span>{receiptResult.merchant || "Merchant not found"}</span>
-            <span>{receiptResult.totalCents ? formatMoney(receiptResult.totalCents, receiptCurrency) : "Total not found"}</span>
-            <span>{receiptResult.date ?? "Date not found"}</span>
-            <button className="btn btn-secondary" type="button" onClick={useReceiptDetails}>Use these details</button>
-            {receiptResult.totalCents !== null && receiptResult.sumCents !== null && (
-              <p className="field-help">
-                {receiptResult.sumCents === receiptResult.totalCents
-                  ? "The lines on the receipt add up to this total."
-                  : `The lines we could read add up to ${formatMoney(receiptResult.sumCents, receiptCurrency)}, so check the total.`}
-              </p>
-            )}
-          </div>
-        )}
-        {scanError && <p className="form-error" role="alert">{scanError}{preparedReceipt && " You can still attach the photo."}</p>}
-        {(preparedReceipt || waitingPhoto || expense?.receipt) && (
-          <label className="toggle-line">
-            <input type="checkbox" checked={attachReceipt && Boolean(selectedGroupId && getToken)} onChange={(event) => setAttachReceipt(event.target.checked)} disabled={!selectedGroupId || !getToken} />
-            <span>
-              Keep the photo with this cost
-              <small className="field-help">{selectedGroupId ? "Everyone in the group can see it. Without internet, it is sent later." : "Choose a group to attach a photo."}</small>
-            </span>
-          </label>
-        )}
+        {receiptPicker}
+        {receiptDetails}
       </div>
       </details>
+      </>
+      )}
       </fieldset>
     </Modal>
   );

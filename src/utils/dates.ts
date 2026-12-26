@@ -1,7 +1,18 @@
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export function today(): string {
+  return calendarDate(new Date());
+}
+
+export function yesterday(): string {
   const date = new Date();
+  // Noon, so a clock change cannot skip a day.
+  date.setHours(12);
+  date.setDate(date.getDate() - 1);
+  return calendarDate(date);
+}
+
+function calendarDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${date.getFullYear()}-${month}-${day}`;

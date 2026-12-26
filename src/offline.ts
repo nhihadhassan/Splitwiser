@@ -2,6 +2,7 @@ import type { AppState, AuthorizedSnapshot, FinancialMutation, MutationCommand, 
 import { applyFinancialMutation, changeIdOf, itemFor, kindOf, MUTATION_KINDS, NO_CHANGE_ID } from "./domain";
 import { CloudSyncError, isRefusal } from "./cloud";
 import { clearPhotos, countPhotos } from "./photos";
+import { forgetUnfinishedLines } from "./quickAdd";
 import { formatMoney } from "./utils/money";
 
 const DATABASE_NAME = "splitwiser-private-v3";
@@ -473,6 +474,7 @@ export async function lockOfflineAccount(accountId: string): Promise<void> {
 
 /** Deletes everything, including unsent changes. Only for a deliberate sign-out. */
 export async function clearOfflineAccount(accountId: string): Promise<void> {
+  forgetUnfinishedLines(accountId);
   await clearPhotos(accountId).catch(() => undefined);
   await writeAccount(accountId, (store) => {
     store.delete(parkedKey(accountId));
