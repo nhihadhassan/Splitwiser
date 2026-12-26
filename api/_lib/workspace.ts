@@ -6,6 +6,7 @@ import { clerkClient } from "./auth.js";
 import { keepHourlyBackup } from "./backups.js";
 import { announceRevision, spendWrites } from "./freshness.js";
 import { HttpError } from "./http.js";
+import { type LedgerChange, LedgerChangedError, readLedger, saveLedger, usesDatabase } from "./ledgerDatabase.js";
 import { isReceiptPath } from "./receiptPaths.js";
 import { validateMutation } from "./validation.js";
 
@@ -110,7 +111,16 @@ function isWorkspaceEnvelope(value: unknown): value is WorkspaceEnvelopeV3 {
     && Boolean(item.state && Array.isArray(item.state.people) && Array.isArray(item.state.groups) && Array.isArray(item.state.expenses) && Array.isArray(item.state.settlements));
 }
 
+/** Two people saved at once and the other one was first. */
+const cameSecond = (error: unknown) => error instanceof BlobPreconditionFailedError || error instanceof LedgerChangedError;
+
 export async function readWorkspace(): Promise<StoredWorkspace> {
+  if (usesDatabase()) {
+    const envelope = await readLedger();
+    if (!envelope) throw new HttpError(503, "The private workspace has not been migrated yet.");
+    if (!isWorkspaceEnvelope(envelope)) throw new HttpError(500, "The private workspace is invalid.");
+    return { envelope, etag: String(envelope.revision) };
+  }
   const result = await get(WORKSPACE_PATH, {
     access: "private",
     token: blobToken(),
@@ -126,7 +136,17 @@ export async function readWorkspace(): Promise<StoredWorkspace> {
   return { envelope, etag: result.blob.etag.replace(/^W\//, "") };
 }
 
-async function writeWorkspace(envelope: WorkspaceEnvelopeV3, stored: StoredWorkspace): Promise<void> {
+async function writeWorkspace(envelope: WorkspaceEnvelopeV3, stored: StoredWorkspace, change: LedgerChange): Promise<void> {
+  // While the ledger is being moved. Not a refusal: the change stays queued on the phone.
+  if (process.env.LEDGER_PAUSED?.trim() === "1") {
+    throw new HttpError(503, "Saving is paused for a few minutes. Your change is safe on this device and will be sent later.");
+  }
+  if (usesDatabase()) {
+    await announceRevision(envelope.revision);
+    await saveLedger(envelope, stored.envelope.revision, change);
+    await keepHourlyBackup(stored.envelope, blobToken());
+    return;
+  }
   // Not a refusal: the change stays queued on the phone.
   if (!await spendWrites("ledger")) {
     throw new HttpError(503, "The free storage allowance is almost used up, so saving is paused. Your change is safe on this device and will be sent later.");
@@ -190,10 +210,10 @@ export async function resolveWorkspaceSession(accountId: string): Promise<Stored
       },
     };
     try {
-      await writeWorkspace(envelope, stored);
+      await writeWorkspace(envelope, stored, { kind: "linkAccount", personId, at: Date.now() });
       return { envelope, etag: stored.etag, session: sessionFor(envelope, accountId) };
     } catch (error) {
-      if (!(error instanceof BlobPreconditionFailedError)) throw error;
+      if (!cameSecond(error)) throw error;
     }
   }
   throw new HttpError(409, "The workspace changed while linking this account. Please try again.", "busy");
@@ -265,9 +285,10 @@ export async function applyMutationCommand(accountId: string, command: MutationC
       if (current !== command.basedOnChangeId) throw new HttpError(409, "Someone else changed this.", "clash");
     }
     const validated = await validateReceiptMutation(stored.envelope, accountId, stored.session.personId, command);
+    const now = Date.now();
     let state: WorkspaceEnvelopeV3["state"];
     try {
-      state = applyFinancialMutation(withAccounts(stored.envelope), validated.command.mutation, stored.session.personId, Date.now(), command.id);
+      state = applyFinancialMutation(withAccounts(stored.envelope), validated.command.mutation, stored.session.personId, now, command.id);
     } catch (error) {
       throw new HttpError(400, error instanceof Error ? error.message : "Financial mutation is invalid.", "invalid");
     }
@@ -280,14 +301,14 @@ export async function applyMutationCommand(accountId: string, command: MutationC
       state,
     };
     try {
-      await writeWorkspace(envelope, stored);
+      await writeWorkspace(envelope, stored, { kind: command.mutation.type, personId: stored.session.personId, at: now, command: validated.command });
       const removable = validated.removedReceiptPaths.filter(isReceiptPath);
       if (removable.length) {
         void del(removable, { token: blobToken() }).catch(() => undefined);
       }
       return envelope;
     } catch (error) {
-      if (!(error instanceof BlobPreconditionFailedError)) throw error;
+      if (!cameSecond(error)) throw error;
     }
   }
   throw new HttpError(409, "The workspace is busy. Refresh and try again.", "busy");
