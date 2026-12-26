@@ -8,6 +8,7 @@ import type {
   SessionProfile,
   WorkspaceEnvelopeV3,
 } from "../../src/types.js";
+import { pushKeys } from "./pushKeys.js";
 import { assistKey } from "./gemini.js";
 import { HttpError } from "./http.js";
 
@@ -35,7 +36,7 @@ export function sessionFor(envelope: WorkspaceEnvelopeV3, accountId: string): Se
     personId: person.id,
     role: link.role,
     displayName: person.name,
-    capabilities: { ...(link.role === "owner" ? OWNER_CAPABILITIES : MEMBER_CAPABILITIES), ...(assistKey() && { readPictures: true }) },
+    capabilities: { ...(link.role === "owner" ? OWNER_CAPABILITIES : MEMBER_CAPABILITIES), ...(assistKey() && { readPictures: true }), ...(pushKeys() && { notify: true }) },
   };
 }
 

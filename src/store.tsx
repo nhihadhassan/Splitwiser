@@ -296,6 +296,10 @@ function isMutationAction(action: Action): action is FinancialMutation {
   return action.type !== "replace" && action.type !== "hydrate" && action.type !== "applyCommand";
 }
 
+/** How often an open app looks for other people's changes, and for how long after the last touch. */
+const WATCH_EVERY_MS = 15_000;
+const WATCH_FOR_MS = 5 * 60_000;
+
 export function StoreProvider({ children, accountId, getToken: sessionToken, signedIn = true, onSignOut, localOnly = false }: StoreProviderProps) {
   const getToken = useMemo(
     () => sessionToken ? tokenProviderFor(accountId, sessionToken) : undefined,
@@ -514,11 +518,24 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       void pullFromCloud();
     };
     const goOffline = () => setCloudStatus("offline");
+    // Asking whether anything changed costs no storage read, so an open app keeps up with everyone else.
+    let touched = Date.now();
+    const touch = () => { touched = Date.now(); };
+    const timer = window.setInterval(() => { if (Date.now() - touched < WATCH_FOR_MS) refreshIfIdle(); }, WATCH_EVERY_MS);
+    const onNews = (event: MessageEvent) => { if ((event.data as { type?: string } | null)?.type === "news") refreshIfIdle(); };
+    const worker = "serviceWorker" in navigator ? navigator.serviceWorker : undefined;
+    worker?.addEventListener("message", onNews);
+    window.addEventListener("pointerdown", touch);
+    window.addEventListener("focus", touch);
     window.addEventListener("focus", refreshIfIdle);
     window.addEventListener("online", reconnect);
     window.addEventListener("offline", goOffline);
     document.addEventListener("visibilitychange", refreshIfIdle);
     return () => {
+      window.clearInterval(timer);
+      worker?.removeEventListener("message", onNews);
+      window.removeEventListener("pointerdown", touch);
+      window.removeEventListener("focus", touch);
       window.removeEventListener("focus", refreshIfIdle);
       window.removeEventListener("online", reconnect);
       window.removeEventListener("offline", goOffline);

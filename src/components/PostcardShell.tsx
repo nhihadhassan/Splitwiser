@@ -5,6 +5,7 @@ import { hideAmounts, useAmountsHidden } from "../hiddenAmounts";
 import { savedAreas } from "../mapArea";
 import { homeGroup } from "../quickAdd";
 import { tripIsOver } from "../recap";
+import { isOldAddress } from "../site";
 import { useStore } from "../store";
 import { tripLink, tripView, type TripView } from "../tripViews";
 import { AppLockModal } from "./AppLock";
@@ -14,7 +15,9 @@ import { NavIcon, SignOutIcon } from "./Icons";
 import { GoogleReadingModal } from "./GoogleReadingModal";
 import { keepMapCode } from "./DeferredMap";
 import { canInstall } from "./InstallModal";
+import { LostPhoneModal } from "./LostPhoneModal";
 import { Modal } from "./Modal";
+import { NotificationsModal } from "./NotificationsModal";
 import { PayPalModal } from "./PayPalModal";
 
 const TAB_ART: Record<TripView, string> = {
@@ -103,6 +106,8 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
   const [payPal, setPayPal] = useState(false);
   const [lock, setLock] = useState(false);
   const [reading, setReading] = useState(false);
+  const [notify, setNotify] = useState(false);
+  const [lost, setLost] = useState(false);
   const me = peopleById.get(currentPersonId);
   const close = () => setOpenedAt(null);
   const choose = (action: () => void) => () => { close(); action(); };
@@ -120,15 +125,19 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
             <Link to="/activity" onClick={close}><NavIcon type="activity" /> Activity {unread > 0 && <span className="unread-badge">{unread}<span className="sr-only"> unread</span></span>}</Link>
             {session.capabilities.manageInvites && <button type="button" onClick={choose(onInvite)}><NavIcon type="groups" /> Invitations</button>}
             {session.capabilities.reconcile && <Link to="/reconciliation" onClick={close}><NavIcon type="reconciliation" /> Reconciliation</Link>}
+            {session.capabilities.notify && !isOldAddress() && <button type="button" onClick={choose(() => setNotify(true))}><NavIcon type="activity" /> Notifications</button>}
             <button type="button" onClick={choose(() => setPayPal(true))}><NavIcon type="settlements" /> How friends pay you</button>
             <button type="button" onClick={choose(() => setLock(true))}><NavIcon type="overview" /> App lock</button>
             {session.capabilities.readPictures && <button type="button" onClick={choose(() => setReading(true))}><NavIcon type="expenses" /> Read pictures with Google</button>}
             {canInstall() && <button type="button" onClick={choose(onInstall)}><NavIcon type="overview" /> Add to your phone</button>}
+            {session.accountId !== "local-owner" && <button type="button" onClick={choose(() => setLost(true))}><NavIcon type="overview" /> Lost a phone?</button>}
             {session.accountId !== "local-owner" && <AccountItem onChoose={close} />}
             {requestSignOut && <button type="button" onClick={choose(requestSignOut)}><span className="nav-mark"><SignOutIcon /></span> Sign out</button>}
           </div>
         </Modal>
       )}
+      {notify && <NotificationsModal onClose={() => setNotify(false)} />}
+      {lost && <LostPhoneModal onClose={() => setLost(false)} />}
       {reading && <GoogleReadingModal onClose={() => setReading(false)} />}
       {lock && <AppLockModal onClose={() => setLock(false)} />}
       {payPal && <PayPalModal onClose={() => setPayPal(false)} />}

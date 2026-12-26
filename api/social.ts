@@ -2,6 +2,8 @@ import type { Reaction } from "../src/types.js";
 import { readerAccess } from "./_lib/access.js";
 import { requireAccountId } from "./_lib/auth.js";
 import { errorResponse, HttpError, json, methodNotAllowed, readJson } from "./_lib/http.js";
+import { noticeForMessage } from "./_lib/notices.js";
+import { notifyLater } from "./_lib/push.js";
 import { createSocial, deleteSocial, editSocial, listAllSocial, listSocial, markSocialRead, reactToSocial, unreadSocialSummary } from "./_lib/social.js";
 import { resolveWorkspaceSession } from "./_lib/workspace.js";
 
@@ -46,7 +48,11 @@ export default {
         if (!body.id || !body.emoji) throw new HttpError(400, "A message and reaction are required.");
         return json(await reactToSocial(envelope, session, body.id, body.emoji));
       }
-      if (request.method === "POST") return json(await createSocial(envelope, session, body), 201);
+      if (request.method === "POST") {
+        const item = await createSocial(envelope, session, body);
+        notifyLater(envelope, noticeForMessage(envelope.state, item), item.id);
+        return json(item, 201);
+      }
       if (!body.id) throw new HttpError(400, "A message is required.");
       if (request.method === "PATCH") return json(await editSocial(envelope, session, body.id, body.body ?? ""));
       return json(await deleteSocial(envelope, session, body.id));
