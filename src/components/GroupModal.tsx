@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import type { Group, GroupType } from "../types";
 import { NO_CHANGE_ID } from "../domain";
 import { uid, useStore } from "../store";
+import { copiedItems } from "../tripTemplate";
 import { Modal } from "./Modal";
 import { Avatar } from "./Avatar";
 import { DestinationIcon, GroupIcon } from "./Icons";
@@ -24,15 +25,15 @@ export const GROUP_ICONS: Record<GroupType, JSX.Element> = {
 };
 
 /** Create a new group, or edit an existing one when `group` is provided. */
-export function GroupModal({ onClose, group }: { onClose: () => void; group?: Group }) {
+export function GroupModal({ onClose, group, like }: { onClose: () => void; group?: Group; /** Start from the places and to-dos of an earlier trip. */ like?: Group }) {
   const { state, dispatch, currentPersonId } = useStore();
   const fieldId = useId();
   const navigate = useNavigate();
   const [name, setName] = useState(group?.name ?? "");
-  const [type, setType] = useState<GroupType>(group?.type ?? "trip");
+  const [type, setType] = useState<GroupType>(group?.type ?? like?.type ?? "trip");
   const [icon, setIcon] = useState<DestinationMotif | undefined>(group?.icon);
   const [memberIds, setMemberIds] = useState<Set<string>>(
-    () => new Set(group?.memberIds ?? [currentPersonId]),
+    () => new Set(group?.memberIds ?? like?.memberIds ?? [currentPersonId]),
   );
   const [simplify, setSimplify] = useState(group?.simplifyDebts ?? true);
   const [startDate, setStartDate] = useState(group?.startDate ?? "");
@@ -73,6 +74,10 @@ export function GroupModal({ onClose, group }: { onClose: () => void; group?: Gr
     };
     try {
       dispatch(group ? { type: "updateGroup", group: record } : { type: "addGroup", group: record });
+      if (like) {
+        const items = copiedItems((state.tripItems ?? []).filter((item) => item.groupId === like.id), record.id, uid);
+        for (let start = 0; start < items.length; start += 50) dispatch({ type: "addTripItems", items: items.slice(start, start + 50) });
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "This group could not be saved.");
       return;
@@ -97,6 +102,7 @@ export function GroupModal({ onClose, group }: { onClose: () => void; group?: Gr
       }
     >
       {error && <div className="form-error" role="alert">{error}</div>}
+      {like && <p>Starts with the places and to-do list from {like.name}. No costs, dates, stays or votes come along.</p>}
       <div className="field">
         <label htmlFor={`${fieldId}-name`}>Group name</label>
         <input

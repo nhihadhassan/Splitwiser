@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { GroupModal } from "../components/GroupModal";
+import { placesAsText } from "../tripTemplate";
 import { SCENE_COLOR, sceneFor } from "../design/scenes";
 import { recapCards, type RecapCard } from "../recap";
 import { recapImage, shareImage } from "../recapImage";
@@ -11,10 +13,13 @@ import { tripDates } from "../utils/dates";
 const COLORS = Object.values(SCENE_COLOR);
 
 export function RecapView({ group }: { group: Group }) {
-  const { state, currentPersonId } = useStore();
+  const { state, currentPersonId, session } = useStore();
   const [amounts, setAmounts] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [again, setAgain] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const saved = (state.tripItems ?? []).filter((item) => item.groupId === group.id && (item.kind === "place" || item.kind === "task"));
   const cards = useMemo(() => recapCards(state, group, currentPersonId), [currentPersonId, group, state]);
   const first = COLORS.indexOf(SCENE_COLOR[sceneFor(group)]);
   const color = (index: number) => COLORS[(first + index) % COLORS.length];
@@ -51,6 +56,14 @@ export function RecapView({ group }: { group: Group }) {
           <p className="quick-hint">Cards are drawn on your phone. Nothing is uploaded.</p>
         </>
       )}
+      {saved.length > 0 && (
+        <div className="recap-again">
+          {session.capabilities.manageAllGroups && <button type="button" className="btn btn-primary" onClick={() => setAgain(true)}>Plan another trip from this one</button>}
+          {saved.some((item) => item.kind === "place") && <button type="button" className="btn btn-secondary" onClick={() => void navigator.clipboard.writeText(placesAsText(group.name, saved)).then(() => setCopied(true), () => setError("The list could not be copied."))}>{copied ? "Copied" : "Copy the places for a friend"}</button>}
+          <p className="quick-hint">Only places and to-dos. Never costs, dates, addresses of stays, or who went.</p>
+        </div>
+      )}
+      {again && <GroupModal like={group} onClose={() => setAgain(false)} />}
       <Link className="btn btn-secondary recap-chat" to={tripLink(group.id, "chat")}>Open the chat</Link>
     </>
   );

@@ -10,6 +10,7 @@ import { GroupSettings } from "../components/GroupSettings";
 import { CategoryIcon, GroupBadge, PaymentIcon } from "../components/Icons";
 import { Modal } from "../components/Modal";
 import { ConfirmDialog } from "../components/Dialog";
+import { CashPotSection } from "../components/CashPotSection";
 import { PaySheet } from "../components/PaySheet";
 import { RollingMoney } from "../components/RollingMoney";
 import { SettleUpModal, type SettlementPrefill } from "../components/SettleUpModal";
@@ -18,6 +19,7 @@ import { currentStay, stayDates } from "../components/StayCard";
 import { TripScene } from "../components/TripScene";
 import { barColor } from "../design/look";
 import { SCENE_COLOR, sceneFor } from "../design/scenes";
+import { paysNext } from "../cashPot";
 import { pinsFor, WIDE } from "../mapPins";
 import { rememberGroup } from "../quickAdd";
 import { useStore } from "../store";
@@ -167,6 +169,7 @@ function TripHome({ group, expenses, settlements }: { group: Group; expenses: Ex
         </dl>
       </section>
 
+      <PaysNext group={group} net={net} />
       <NextUp group={group} />
       <DailyBudgetCard group={group} expenses={expenses} />
 
@@ -231,6 +234,16 @@ function TripHome({ group, expenses, settlements }: { group: Group; expenses: Ex
       {adding && <DeferredAddExpenseModal groupId={group.id} onClose={() => setAdding(false)} />}
     </>
   );
+}
+
+/** While people are spending together: whose turn it is, without saying how much. */
+function PaysNext({ group, net }: { group: Group; net: Map<string, number> }) {
+  const { peopleById, currentPersonId } = useStore();
+  const day = today();
+  const together = group.type !== "trip" || Boolean(group.startDate && group.endDate && group.startDate <= day && day <= group.endDate);
+  const id = paysNext(net, group.memberIds);
+  if (!id || !together || group.status === "closed") return null;
+  return <p className="pays-next"><Avatar person={peopleById.get(id)} size={28} /><span><strong>{id === currentPersonId ? "Your turn to pay next" : `${peopleById.get(id)?.name ?? "Someone"}'s turn to pay next`}</strong><small>That evens things out without a transfer.</small></span></p>;
 }
 
 /** Where to sleep, and what this person still has to do before leaving. */
@@ -339,6 +352,7 @@ function Balances({ group, expenses }: { group: Group; expenses: Expense[] }) {
       </ul>
       {!closed && expenses.length > 0 && <button type="button" className="btn btn-secondary trip-other-payment" onClick={() => setSettling("blank")}>Record another payment</button>}
 
+      {group.type === "trip" && <CashPotSection group={group} />}
       <div className="trip-heading"><h2>Each person's share</h2></div>
       <ul className="trip-shares">
         {group.memberIds.map((id) => (

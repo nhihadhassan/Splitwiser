@@ -204,6 +204,32 @@ describe("entering a cost in reais", () => {
     expect(browser.text()).toContain("less than one cent");
   });
 
+  it("adds the couvert for each person after the 10%, and never charges the 10% on it", async () => {
+    await open();
+    await currency("BRL");
+    await requests[0].answer("0.25");
+    await change(ending("-description"), "Dinner");
+    await amount("300");
+    await change(labelled("10% serviço"), true);
+    await change(labelled("Couvert per person"), "15");
+    expect(browser.text()).toContain("Total with service and couvert: R$375.00");
+    await click("Save");
+    expect(dispatched[0].originalAmountMinor).toBe(37_500);
+    expect(dispatched[0].splits.map((split) => split.owesOriginal)).toEqual([12_500, 12_500, 12_500]);
+    expect(dispatched[0].splits.reduce((sum, split) => sum + split.owes, 0)).toBe(dispatched[0].amount);
+  });
+
+  it("pays from the cash pot as whoever took the cash out", async () => {
+    state.tripItems = [{ id: "cash", groupId: "group-coast", kind: "cash", title: "Cash", priceMinor: 50_000, currency: "CAD", votes: [], doneBy: [], createdBy: "person-sam", createdAt: 1 }];
+    await open();
+    await change(ending("-description"), "Beach chairs");
+    await amount("30");
+    await click("Cash pot");
+    await click("Save");
+    expect(dispatched[0].paidWith).toBe("pot");
+    expect(dispatched[0].splits.find((split) => split.paid)).toMatchObject({ personId: "person-sam", paid: 3_000 });
+  });
+
   it("adds 10% serviço, shared in proportion to exact shares", async () => {
     await open();
     await describeIt();

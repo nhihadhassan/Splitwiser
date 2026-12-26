@@ -19,6 +19,7 @@ This public repository contains synthetic people, groups, expenses, statements, 
 - Costs from one typed line ("Dinner 240, not Sam"), read by plain rules on the device in English and Portuguese
 - Trip places: Airbnb, Booking, Google Maps, TikTok and Instagram links become stays and places with votes, a map and a list of things to do before leaving
 - Browser-only Tesseract receipt OCR in English and Portuguese, also offline, with deterministic merchant, date, and total suggestions
+- Brazilian extras: 10% serviço with a couvert per person, Pix and shared cash, and the official receipt page from the code on the paper
 - Authenticated private receipt attachments capped at 1 MB and 1600 px, kept on the phone until they can be sent
 - Simple reconciliation review plus the preserved advanced dual-ledger workspace
 

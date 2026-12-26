@@ -22,7 +22,7 @@ import { formatMoney } from "../utils/money";
 import { linkSource, mapLink, readSharedLink, type SharedLink } from "../utils/sharedLink";
 
 type Open =
-  | { what: "form"; kind: TripItemKind; item?: TripItem; start?: SharedLink }
+  | { what: "form"; kind: Exclude<TripItemKind, "cash">; item?: TripItem; start?: SharedLink }
   | { what: "place" | "cost" | "remove"; id: string }
   | null;
 
@@ -56,7 +56,7 @@ export function PlacesView({ group }: { group: Group }) {
   const [showMap, setShowMap] = useState(() => window.matchMedia?.(WIDE).matches ?? false);
   const input = useRef<HTMLInputElement>(null);
 
-  const items = useMemo(() => (state.tripItems ?? []).filter((item) => item.groupId === group.id), [group.id, state.tripItems]);
+  const items = useMemo(() => (state.tripItems ?? []).filter((item) => item.groupId === group.id && item.kind !== "cash"), [group.id, state.tripItems]);
   const stays = useMemo(() => items.filter((item) => item.kind === "stay").sort((a, b) => (a.date ?? "9").localeCompare(b.date ?? "9")), [items]);
   const places = useMemo(() => items.filter((item) => item.kind === "place").sort((a, b) => b.votes.length - a.votes.length || b.createdAt - a.createdAt), [items]);
   const wanted = places.filter((place) => !place.doneBy.length);
@@ -219,7 +219,7 @@ export function PlacesView({ group }: { group: Group }) {
         <ItemSheet
           group={group} item={selected} canMark={canMark} readOnly={closed}
           onMark={(kind) => mark(selected, kind)}
-          onEdit={() => setOpen({ what: "form", kind: selected.kind, item: selected })}
+          onEdit={() => setOpen({ what: "form", kind: selected.kind === "cash" ? "place" : selected.kind, item: selected })}
           onCost={() => setOpen({ what: "cost", id: selected.id })}
           onRemove={() => setOpen({ what: "remove", id: selected.id })}
           onClose={close}

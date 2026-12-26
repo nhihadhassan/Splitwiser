@@ -185,6 +185,10 @@ export interface Expense {
   receiptAllocation?: ReceiptAllocation;
   /** The lines of a receipt, for everyone to pick their own. The shares are worked out from these. */
   picks?: ReceiptPick[];
+  /** Only a label. "pot" also counts towards the cash pot. */
+  paidWith?: PaidWith;
+  /** The government page of a Brazilian till receipt. */
+  fiscalUrl?: string;
   /** The stay or place this cost was made from. */
   tripItemId?: string;
   /** Id of the last change applied to this item. Written when the change is applied. */
@@ -210,7 +214,10 @@ export interface Settlement {
   lastChangeId?: string;
 }
 
-export type TripItemKind = "stay" | "place" | "task";
+/** "cash" is money one person took out for everyone: `createdBy` took out `priceMinor`. */
+export type TripItemKind = "stay" | "place" | "task" | "cash";
+
+export type PaidWith = "card" | "pix" | "cash" | "pot";
 
 /** Where a group sleeps, where it wants to go, or what everyone should do before leaving. */
 export interface TripItem {
