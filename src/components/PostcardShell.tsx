@@ -2,6 +2,7 @@ import { useAuth, useClerk } from "@clerk/react";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { homeGroup } from "../quickAdd";
+import { tripIsOver } from "../recap";
 import { useStore } from "../store";
 import { tripLink, tripView, type TripView } from "../tripViews";
 import { Avatar } from "./Avatar";
@@ -17,6 +18,7 @@ const TAB_ART: Record<TripView, string> = {
   costs: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
   balances: "M12 4v16M8 20h8M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z",
   chat: "M4 5h16v11H10l-4 4v-4H4z",
+  recap: "M7 4h10v16H7zM4 7v10M20 7v10",
 };
 
 /** The tabs follow the open trip, or the one the app starts on. */
@@ -35,10 +37,10 @@ export function PostcardNav({ openGroupId, unread, onAdd }: { openGroupId?: stri
   const trip = group?.type === "trip";
   const tab = (view: TripView, label: string) => (
     // A trip's costs have no tab of their own on a phone: they open from its first page.
-    <Link to={group ? tripLink(group.id, view) : "/"} aria-current={current === view ? "page" : trip && view === "trip" && current === "costs" ? "true" : undefined}>
+    <Link to={group ? tripLink(group.id, view) : "/"} aria-current={current === view ? "page" : (trip && view === "trip" && current === "costs") || (view === "recap" && current === "chat") ? "true" : undefined}>
       <span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={TAB_ART[view]} /></svg>
-        {view === "chat" && waiting > 0 && <b className="unread-badge">{waiting}<span className="sr-only"> unread</span></b>}
+        {(view === "chat" || view === "recap") && waiting > 0 && <b className="unread-badge">{waiting}<span className="sr-only"> unread</span></b>}
       </span>
       {label}
     </Link>
@@ -60,7 +62,7 @@ export function PostcardNav({ openGroupId, unread, onAdd }: { openGroupId?: stri
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
       </button>
-      {group ? <>{tab("balances", "Balances")}{tab("chat", "Chat")}</> : <>
+      {group ? <>{tab("balances", "Balances")}{group && tripIsOver(group) ? tab("recap", "Recap") : tab("chat", "Chat")}</> : <>
         <Link to="/activity"><span><NavIcon type="activity" /></span>Activity</Link>
         <Link to="/?view=all&settle=1"><span><NavIcon type="settlements" /></span>Settle</Link>
       </>}

@@ -1,6 +1,7 @@
+import { tripIsOver } from "./recap";
 import type { Group } from "./types";
 
-export type TripView = "trip" | "places" | "costs" | "balances" | "chat";
+export type TripView = "trip" | "places" | "costs" | "balances" | "chat" | "recap";
 
 export const TRIP_VIEWS: Array<{ id: TripView; label: string }> = [
   { id: "trip", label: "Trip" },
@@ -8,12 +9,15 @@ export const TRIP_VIEWS: Array<{ id: TripView; label: string }> = [
   { id: "costs", label: "Costs" },
   { id: "balances", label: "Balances" },
   { id: "chat", label: "Chat" },
+  { id: "recap", label: "Recap" },
 ];
 
-/** Only trips have places to stay and go. */
-export const viewsFor = (group: Pick<Group, "type">) => TRIP_VIEWS.filter(({ id }) => id !== "places" || group.type === "trip");
+type Viewed = Pick<Group, "type" | "status" | "endDate">;
 
-export function tripView(search: URLSearchParams, group: Pick<Group, "type">): TripView {
+/** Only trips have places to stay and go, and only a finished one has a recap. */
+export const viewsFor = (group: Viewed) => TRIP_VIEWS.filter(({ id }) => id === "places" ? group.type === "trip" : id !== "recap" || tripIsOver(group));
+
+export function tripView(search: URLSearchParams, group: Viewed): TripView {
   const view = search.get("view");
   return viewsFor(group).find(({ id }) => id === view)?.id ?? "trip";
 }

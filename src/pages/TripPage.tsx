@@ -27,6 +27,7 @@ import { formatMoney } from "../utils/money";
 import { NotFoundPage } from "./NotFoundPage";
 
 const PlacesView = lazy(() => import("./PlacesView").then((module) => ({ default: module.PlacesView })));
+const RecapView = lazy(() => import("./RecapView").then((module) => ({ default: module.RecapView })));
 
 export function TripPage() {
   const { groupId } = useParams();
@@ -98,6 +99,7 @@ function Trip({ group }: { group: Group }) {
           <ExpenseList expenses={expenses} settlements={settlements} emptyMessage="No costs yet." readOnly={closed} openFirst={opened} />
         </>}
         {view === "balances" && <Balances group={group} expenses={expenses} />}
+        {view === "recap" && <Suspense fallback={<div className="route-loading" role="status">Looking back…</div>}><RecapView group={group} /></Suspense>}
         {view === "chat" && <>
           <h2 className="trip-title">Chat</h2>
           <SocialThread groupId={group.id} scope="group" scopeId={group.id} readOnly={closed} />
