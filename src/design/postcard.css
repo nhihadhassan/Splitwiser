@@ -1435,6 +1435,73 @@
   background: var(--ink);
 }
 
+.recap {
+  /* Keeps the hidden words in each card inside the strip; loose, they widen the whole page on phones. */
+  position: relative;
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  margin: 0 -18px;
+  padding: 0 18px 12px;
+  scroll-padding: 0 18px;
+}
+
+.recap li {
+  display: grid;
+  flex: 0 0 min(84%, 320px);
+  align-content: end;
+  gap: 8px;
+  min-height: 400px;
+  border-radius: 30px;
+  padding: 24px;
+  color: var(--night);
+  scroll-snap-align: start;
+}
+
+.recap h3 {
+  display: grid;
+  gap: 6px;
+}
+
+.recap small {
+  font: 600 16px var(--font-body, inherit);
+}
+
+.recap h3 > span {
+  font-family: var(--font-title);
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.recap p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.recap .btn {
+  justify-self: start;
+  margin-top: 12px;
+  color: #ffffff;
+  background: var(--night);
+}
+
+.recap-amounts {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.recap-chat {
+  width: 100%;
+  margin-top: 16px;
+}
+
 .trip-waiting {
   display: grid;
   gap: 10px;
