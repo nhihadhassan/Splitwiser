@@ -75,6 +75,19 @@ export function Layout() {
   const openFriend = openFriendId !== currentPersonId && openFriendId ? peopleById.get(openFriendId) : undefined;
   const showGlobalAddExpense = ["/", "/activity", "/groups", "/reconciliation"].includes(pathname) || (POSTCARD && Boolean(openGroup));
 
+  useEffect(() => {
+    if (!POSTCARD || !showGlobalAddExpense) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "n" || event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.defaultPrevented) return;
+      // Not while typing, with a sheet open, or behind the lock.
+      if ((event.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]") || document.querySelector("[role=dialog], [data-locked]")) return;
+      event.preventDefault();
+      setAddingExpense(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showGlobalAddExpense]);
+
   return (
     <>
       <header className="topbar">
@@ -91,6 +104,8 @@ export function Layout() {
             onPointerDown={preloadAddExpenseModal}
             onClick={() => setAddingExpense(true)}
             aria-label="Add expense"
+            title={POSTCARD ? "Add expense (N)" : undefined}
+            aria-keyshortcuts={POSTCARD ? "n" : undefined}
           >
             <span className="top-action-icon" aria-hidden="true">+</span>
             <span className="top-action-label">Add expense</span>

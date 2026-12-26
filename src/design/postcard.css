@@ -1708,6 +1708,38 @@
   display: none;
 }
 
+/* ---- Room for the map beside the trip ---- */
+
+@media (min-width: 1360px) {
+  .trip-page:has(> .trip-side) {
+    display: grid;
+    grid-template-columns: minmax(0, 700px) minmax(0, 1fr);
+    column-gap: 28px;
+    max-width: none;
+  }
+
+  .trip-page:has(> .trip-side) > * {
+    grid-column: 1;
+  }
+
+  .trip-page:has(> .trip-side) > .trip-side {
+    position: sticky;
+    top: 100px;
+    grid-row: 1 / span 9;
+    grid-column: 2;
+    height: calc(100dvh - 130px);
+  }
+
+  .trip-side .places-map {
+    height: 100%;
+    margin: 0;
+  }
+}
+
+.places-map-globe {
+  height: min(62dvh, 460px);
+}
+
 /* ---- Phones and tablets ---- */
 
 @media (max-width: 1120px) {

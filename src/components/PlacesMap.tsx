@@ -55,8 +55,18 @@ type Position = { lat: number; lng: number };
 
 const LOAD_MS = 12_000;
 
+/** Turns until it is touched, and not at all when the phone asks for less motion. */
+function turnSlowly(view: MapView): number {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return 0;
+  const step = () => { const { lat, lng } = view.getCenter(); view.easeTo({ center: [lng + 6, lat], duration: 1_000, easing: (part) => part }); };
+  const timer = window.setInterval(step, 1_000);
+  for (const event of ["mousedown", "touchstart", "wheel"] as const) view.once(event, () => { window.clearInterval(timer); view.stop(); });
+  view.getContainer().addEventListener("focusin", () => { window.clearInterval(timer); view.stop(); }, { once: true });
+  return timer;
+}
+
 /** Pins to tap, or with `onMove` one spot to choose by moving the map under it. */
-export default function PlacesMap({ pins, me, start, onPin, onMove }: { pins: MapPin[]; me?: Position; start?: Position; onPin?: (id: string) => void; onMove?: (position: Position) => void }) {
+export default function PlacesMap({ pins, me, start, globe = false, onPin, onMove }: { globe?: boolean; pins: MapPin[]; me?: Position; start?: Position; onPin?: (id: string) => void; onMove?: (position: Position) => void }) {
   const frame = useRef<HTMLDivElement>(null);
   const map = useRef<MapView | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
@@ -77,7 +87,7 @@ export default function PlacesMap({ pins, me, start, onPin, onMove }: { pins: Ma
         dragRotate: false,
         pitchWithRotate: false,
         // One finger keeps scrolling the page past a map that is only being looked at.
-        cooperativeGestures: !onMove,
+        cooperativeGestures: !onMove && !globe,
       });
     } catch {
       setStatus("failed");
@@ -87,14 +97,16 @@ export default function PlacesMap({ pins, me, start, onPin, onMove }: { pins: Ma
     view.touchZoomRotate.disableRotation();
     view.addControl(new NavigationControl({ showCompass: false }), "top-right");
     const giveUp = window.setTimeout(() => setStatus((now) => (now === "loading" ? "failed" : now)), LOAD_MS);
-    view.once("load", () => { window.clearTimeout(giveUp); setStatus("ready"); });
+    let spin = 0;
+    view.once("load", () => { window.clearTimeout(giveUp); setStatus("ready"); if (globe) spin = turnSlowly(view); });
+    if (globe) view.once("style.load", () => view.setProjection({ type: "globe" }));
     // Single tiles may fail while moving about; only a map that never opened is a failure.
     view.on("error", () => { if (!view.isStyleLoaded() && !navigator.onLine) setStatus((now) => (now === "loading" ? "failed" : now)); });
     view.on("moveend", () => {
       const { lat, lng } = view.getCenter().wrap();
       moved.current?.({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
     });
-    return () => { window.clearTimeout(giveUp); map.current = null; view.remove(); };
+    return () => { window.clearTimeout(giveUp); window.clearInterval(spin); map.current = null; view.remove(); };
     // The map is made once; moving it afterwards is done below.
   }, []);
 
@@ -107,7 +119,8 @@ export default function PlacesMap({ pins, me, start, onPin, onMove }: { pins: Ma
       return { pin, element, marker: new Marker({ element, anchor: "bottom" }).setLngLat([pin.lng, pin.lat]).addTo(view) };
     });
     setPlaces(made);
-    if (made.length && !onMove) {
+    if (made.length && globe) view.jumpTo({ center: [pins[0].lng, Math.max(-40, Math.min(40, pins[0].lat))], zoom: 1.3 });
+    else if (made.length && !onMove) {
       const bounds = pins.reduce((all, pin) => all.extend([pin.lng, pin.lat]), new LngLatBounds());
       view.fitBounds(bounds, { padding: { top: 70, bottom: 40, left: 50, right: 50 }, maxZoom: 14, animate: false });
     }
@@ -131,7 +144,7 @@ export default function PlacesMap({ pins, me, start, onPin, onMove }: { pins: Ma
   }, [start]);
 
   return (
-    <div className={`places-map ${onMove ? "places-map-choose" : ""}`} role="region" aria-label={onMove ? "Move the map to choose the spot" : "Map of saved places"}>
+    <div className={`places-map ${onMove ? "places-map-choose" : globe ? "places-map-globe" : ""}`} role="region" aria-label={onMove ? "Move the map to choose the spot" : globe ? "Globe with your trips" : "Map of saved places"}>
       <div ref={frame} className="places-map-frame" />
       {places.map(({ pin, element }) => createPortal(
         <button type="button" className={`map-pin ${pin.stay ? "map-pin-stay" : ""}`} aria-label={pin.title} title={pin.title} onClick={() => onPin?.(pin.id)}><CategoryIcon category={pin.category} size={20} /></button>,
