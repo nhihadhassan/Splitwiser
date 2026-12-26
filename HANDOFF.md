@@ -83,6 +83,22 @@ Both settings need a redeploy to take effect.
 - Live keys don't work on `vercel.app`. Set `OLD_ADDRESS_CLERK_SECRET_KEY` and `NEXT_PUBLIC_OLD_ADDRESS_CLERK_PUBLISHABLE_KEY` together to keep the earlier keys at the old address only, and remove both when nobody needs it.
 - Before the release that uses the live keys, run `node scripts/check-account-move.mjs --owner-account <id>`. It only reads, and says whether everyone keeps their account.
 
+## Moving the ledger to Postgres
+
+Ready but not used. The ledger is still one private file. `LEDGER_STORE=postgres` with `DATABASE_URL` switches to the tables in `db/ledger.sql`, where every change is also kept for good, in order, in `fairshare.changes`. Photos and the hourly backups stay in Blob either way. Never move it while people are travelling.
+
+`LEDGER_STORE`, `LEDGER_PAUSED` and `DATABASE_URL` each need a redeploy to take effect. With saving paused, changes wait on each phone and are sent afterwards.
+
+1. Make a Postgres database (any host works) and set `DATABASE_URL` in Vercel and in your shell, with `BLOB_READ_WRITE_TOKEN` for the production store in your shell only. Never commit either.
+2. `node scripts/ledger-database.mjs prepare --write`
+3. Set `LEDGER_PAUSED=1`, redeploy, and check that saving says it is paused.
+4. `node scripts/ledger-database.mjs copy` shows what would be copied. Compare the counts, then add `--write`. It reads both back and stops if they differ at all.
+5. Set `LEDGER_STORE=postgres`, remove `LEDGER_PAUSED`, and redeploy. Add a small cost, and check it on a second phone.
+
+To go back: set `LEDGER_PAUSED=1` and redeploy, run `node scripts/ledger-database.mjs back --write`, then remove `LEDGER_STORE` and `LEDGER_PAUSED` and redeploy. **Never roll back to an earlier deployment in Vercel after the move without doing this first.** It would read the old file, and the two would drift apart.
+
+To restore a backup after the move, go back to the file, restore it as below, then run steps 3 to 5 again with `copy --replace --write`.
+
 ## Restoring a backup
 
 Restoring replaces everyone's costs, groups and payments with an older copy. Anything saved since that copy is lost from the ledger, so download the current one first.
