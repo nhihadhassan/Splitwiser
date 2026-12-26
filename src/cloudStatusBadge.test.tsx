@@ -23,6 +23,7 @@ async function open(parked: ParkedChange[]) {
   store.current = {
     state: seedState(),
     session: { role: "member" },
+    photos: { waiting: [], problems: {} },
     cloud: { status: "conflict", error: null, lastSavedAt: null, pendingCount: parked.length, queuedCount: 0, parked, retry: vi.fn(), refresh: vi.fn(), retryParked, discardParked },
   };
   await act(async () => root.render(<CloudStatusBadge />));
@@ -80,7 +81,7 @@ describe("held changes in the sync dialog", () => {
 describe("backups in the sync dialog", () => {
   const show = async (role: string) => {
     store.current = {
-      state: seedState(), session: { role }, getToken: async () => "token",
+      state: seedState(), session: { role }, getToken: async () => "token", photos: { waiting: [], problems: {} },
       cloud: { status: "synced", error: null, lastSavedAt: null, pendingCount: 0, queuedCount: 0, parked: [], retry: vi.fn(), refresh: vi.fn(), retryParked, discardParked },
     };
     await act(async () => root.render(<CloudStatusBadge />));

@@ -1,6 +1,6 @@
 import { BlobPreconditionFailedError, del, get, head, put } from "@vercel/blob";
-import type { MutationCommand, WorkspaceEnvelopeV3 } from "../../src/types.js";
-import { applyFinancialMutation, changeIdOf, kindOf } from "../../src/domain.js";
+import type { MutationCommand, ReceiptAttachment, WorkspaceEnvelopeV3 } from "../../src/types.js";
+import { applyFinancialMutation, changeIdOf, kindOf, receiptAfterEdit } from "../../src/domain.js";
 import { authorizeMutation, sessionFor } from "./authorization.js";
 import { clerkClient } from "./auth.js";
 import { keepHourlyBackup } from "./backups.js";
@@ -42,26 +42,33 @@ async function validateReceiptMutation(
     const receipts = envelope.state.expenses.filter((expense) => expense.groupId === mutation.groupId).flatMap((expense) => expense.receipt ? [expense.receipt] : []);
     return { command, receiptUsageBytes: Math.max(0, envelope.receiptUsageBytes - receipts.reduce((sum, receipt) => sum + receipt.sizeBytes, 0)), removedReceiptPaths: receipts.map((receipt) => receipt.storagePath) };
   }
-  if (mutation.type !== "addExpense" && mutation.type !== "updateExpense" && mutation.type !== "updateLinkedExpense") {
-    return { command, receiptUsageBytes: envelope.receiptUsageBytes, removedReceiptPaths: [] };
-  }
-  const existing = envelope.state.expenses.find((expense) => expense.id === mutation.expense.id);
+  const untouched = { command, receiptUsageBytes: envelope.receiptUsageBytes, removedReceiptPaths: [] };
+  if (mutation.type !== "addExpense" && mutation.type !== "updateExpense" && mutation.type !== "updateLinkedExpense" && mutation.type !== "attachReceipt") return untouched;
+  const expenseId = mutation.type === "attachReceipt" ? mutation.expenseId : mutation.expense.id;
+  const existing = envelope.state.expenses.find((expense) => expense.id === expenseId);
   // Re-adding an existing expense changes nothing, so it must not touch its receipt.
-  if (mutation.type === "addExpense" && existing) return { command, receiptUsageBytes: envelope.receiptUsageBytes, removedReceiptPaths: [] };
+  if (mutation.type === "addExpense" && existing) return untouched;
   const previous = existing?.receipt;
-  const receipt = mutation.expense.receipt;
+  const withReceipt = (receipt: ReceiptAttachment): MutationCommand => ({
+    ...command,
+    mutation: mutation.type === "attachReceipt" ? { ...mutation, receipt } : { ...mutation, expense: { ...mutation.expense, receipt } },
+  });
+  if (mutation.type === "attachReceipt" && previous) {
+    if (previous.id === mutation.receipt.id) return untouched;
+    if (previous.id !== mutation.replaces) throw new HttpError(409, "Someone else added a photo to this cost.", "clash");
+  }
+  const receipt = mutation.type === "attachReceipt" ? mutation.receipt
+    : mutation.type === "addExpense" ? mutation.expense.receipt
+      : receiptAfterEdit(mutation, previous);
+  // The edit was made without knowing about this photo, so it stays.
+  if (receipt && receipt === previous) return { ...untouched, command: withReceipt(previous) };
   if (!receipt) return { command, receiptUsageBytes: Math.max(0, envelope.receiptUsageBytes - (previous?.sizeBytes ?? 0)), removedReceiptPaths: previous ? [previous.storagePath] : [] };
   if (previous && receipt.id === previous.id && receipt.storagePath === previous.storagePath) {
     // Same attachment: the stored file details stay as the server recorded them.
     const { mimeType, sizeBytes, width, height, createdBy, createdAt } = previous;
-    const unchanged = { ...receipt, mimeType, sizeBytes, width, height, createdBy, createdAt };
-    return {
-      command: { ...command, mutation: { ...mutation, expense: { ...mutation.expense, receipt: unchanged } } },
-      receiptUsageBytes: envelope.receiptUsageBytes,
-      removedReceiptPaths: [],
-    };
+    return { ...untouched, command: withReceipt({ ...receipt, mimeType, sizeBytes, width, height, createdBy, createdAt }) };
   }
-  const usedElsewhere = envelope.state.expenses.some((expense) => expense.id !== mutation.expense.id
+  const usedElsewhere = envelope.state.expenses.some((expense) => expense.id !== expenseId
     && (expense.receipt?.id === receipt.id || expense.receipt?.storagePath === receipt.storagePath));
   if (usedElsewhere || receipt.storagePath !== `private/receipts/${accountId}/${receipt.id}` || receipt.createdBy !== personId || receipt.width > 1600 || receipt.height > 1600 || receipt.width < 1 || receipt.height < 1) {
     throw new HttpError(400, "Receipt attachment metadata is invalid.", "invalid");
@@ -81,9 +88,11 @@ async function validateReceiptMutation(
     mimeType: metadata.contentType as "image/jpeg" | "image/webp",
     sizeBytes: metadata.size,
     createdBy: personId,
+    // Tells an edit made on an earlier photo from one that brings a newer photo.
+    createdAt: Date.now(),
   };
   return {
-    command: { ...command, mutation: { ...mutation, expense: { ...mutation.expense, receipt: normalizedReceipt } } },
+    command: withReceipt(normalizedReceipt),
     receiptUsageBytes,
     removedReceiptPaths: previous ? [previous.storagePath] : [],
   };

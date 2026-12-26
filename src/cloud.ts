@@ -1,6 +1,7 @@
 import { accountIdFrom } from "./accountId";
 import { signInKey } from "./signInKey";
 import { noteServerVersion } from "./appShell";
+import { photoBlob, type WaitingPhoto } from "./photos";
 import type { AuthorizedSnapshot, MutationCommand, RefusalCode } from "./types";
 
 export type TokenProvider = () => Promise<string | null>;
@@ -136,5 +137,45 @@ export async function sendMutation(getToken: TokenProvider, command: MutationCom
     if (error.code !== "busy" || attempt >= BUSY_RETRIES) throw error;
     // Someone else was saving. Wait a moment, unevenly, so two phones part ways.
     await pause(150 * 2 ** attempt + Math.random() * 200, signal);
+  }
+}
+
+const UPLOAD_LIMIT_MS = 3 * 60 * 1000;
+
+/** Sends one receipt photo to private storage. Succeeds if an earlier try already got it there. */
+export async function uploadPhoto(getToken: TokenProvider, photo: WaitingPhoto, groupId: string | null, signal: AbortSignal): Promise<void> {
+  const { storagePath, mimeType } = photo.receipt;
+  // Asked for here, not by the upload library, which hides the server's reason for refusing.
+  const permission = async () => {
+    const response = await fetch("/api/receipts/upload", {
+      method: "POST",
+      headers: { ...(await authorizedHeaders(getToken)), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "blob.generate-client-token",
+        payload: { pathname: storagePath, multipart: false, clientPayload: JSON.stringify({ groupId: groupId ?? undefined, receiptId: photo.id }) },
+      }),
+      signal,
+    });
+    if (!response.ok) throw await responseError(response);
+    return response.json() as Promise<{ clientToken?: string; stored?: boolean }>;
+  };
+  const answer = await permission();
+  if (answer.stored) return;
+  const { put } = await import("@vercel/blob/client");
+  const limit = new AbortController();
+  const stop = () => limit.abort();
+  signal.addEventListener("abort", stop, { once: true });
+  // The library would keep trying for minutes; stopping lets the photo go as soon as internet is back.
+  window.addEventListener("offline", stop);
+  const timer = setTimeout(stop, UPLOAD_LIMIT_MS);
+  try {
+    await put(storagePath, photoBlob(photo), { access: "private", token: answer.clientToken!, contentType: mimeType, abortSignal: limit.signal });
+  } catch (error) {
+    // The photo can arrive even though the reply did not.
+    if (signal.aborted || !(await permission()).stored) throw error;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+    window.removeEventListener("offline", stop);
   }
 }

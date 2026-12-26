@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Expense, ExpenseSplit, FxSnapshot, ReceiptAttachment, SplitMethod } from "../types";
-import { uid, useStore } from "../store";
+import { useAppShell } from "../appShell";
+import { saveReader } from "../receiptReader";
+import { uid, useStore, type NewPhoto } from "../store";
 import { centsToInput, formatMoney, parseMoney, percentageInputsFromAmounts, splitByWeights, splitEqually } from "../utils/money";
 import { CATEGORIES, CATEGORY_META, normalizeExpenseCategory, type SelectableExpenseCategory } from "../utils/categories";
 import {
@@ -47,11 +49,13 @@ function toHome(amount: number, fx: FxSnapshot): number | null {
 }
 
 export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpenseModalProps) {
-  const { state, dispatch, peopleById, currentPersonId, getToken, session } = useStore();
+  const { state, saveExpense, peopleById, currentPersonId, getToken, session, photos } = useStore();
+  const { opensOffline } = useAppShell();
   const fieldId = useId();
   const expenseId = useRef(expense?.id ?? "");
   const saveInProgress = useRef(false);
-  const uploadedReceipt = useRef<ReceiptAttachment>();
+  // A photo already chosen for this cost that has not been sent yet.
+  const waitingPhoto = photos.waiting.find((photo) => photo.expenseId === expense?.id);
   const initialGroupId = expense?.groupId ?? groupId ?? "";
   const splitTemplate = expense ?? [...state.expenses]
     .filter((item) => item.groupId === (initialGroupId || null))
@@ -118,8 +122,8 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   const [scanProgress, setScanProgress] = useState(0);
   const [preparedReceipt, setPreparedReceipt] = useState<{ blob: Blob; width: number; height: number; fileName: string; id: string } | null>(null);
   const [receiptResult, setReceiptResult] = useState<ParsedReceipt | null>(null);
-  const [, setRawOcrText] = useState("");
-  const [attachReceipt, setAttachReceipt] = useState(Boolean(expense?.receipt));
+  const [scanError, setScanError] = useState("");
+  const [attachReceipt, setAttachReceipt] = useState(Boolean(expense?.receipt || waitingPhoto));
 
   useEffect(() => {
     if (!categoryTouched && description.trim()) setCategory(normalizeExpenseCategory("other", description));
@@ -164,6 +168,11 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   const [startCurrency, setStartCurrency] = useState(() => defaultCurrency(selectedGroupId));
   const currency = chosenCurrency ?? startCurrency;
   const foreign = currency !== home;
+
+  // Costs in reais mean Brazilian receipts: get the reader for them while there is internet.
+  useEffect(() => {
+    if (currency === "BRL" && opensOffline && navigator.onLine) void saveReader(["por"]).catch(() => undefined);
+  }, [currency, opensOffline]);
 
   // The saved rate only belongs to the pair it was saved for.
   const savedPair = Boolean(originals && currency === normalizedCurrency(originals.originalCurrency) && home === expenseHome);
@@ -322,24 +331,43 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     if (!file) return;
     setScanning(true);
     setError("");
+    setScanError("");
+    setReceiptResult(null);
+    setPreparedReceipt(null);
     setScanProgress(0);
     try {
       const { prepareReceiptImage, scanReceipt } = await import("../receiptOcr");
-      const prepared = await prepareReceiptImage(file);
-      const result = await scanReceipt(prepared.blob, setScanProgress);
+      let prepared: Awaited<ReturnType<typeof prepareReceiptImage>>;
+      try {
+        prepared = await prepareReceiptImage(file);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "This photo could not be opened.");
+        return;
+      }
+      // The photo is worth keeping even when its text cannot be read.
       setPreparedReceipt({ ...prepared, fileName: file.name, id: uid() });
-      setReceiptResult(result.parsed);
-      setRawOcrText(result.text);
+      setAttachReceipt(true);
+      setReceiptResult(await scanReceipt(prepared.blob, currency === "BRL" ? "por" : "eng", setScanProgress));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Receipt could not be scanned.");
+      setScanError(reason instanceof Error ? reason.message : "The text on this receipt could not be read.");
     } finally {
       setScanning(false);
     }
   }
 
+  // Reading the text can take a while on an older phone, and saving does not need it.
+  const preparing = scanning && !preparedReceipt;
+
+  // 50 reais must not turn into 50 dollars because the form was still in dollars.
+  const receiptCurrency = receiptResult?.currency && currencies.includes(receiptResult.currency) ? receiptResult.currency : currency;
+
   function useReceiptDetails() {
     if (!receiptResult) return;
     if (receiptResult.merchant) setDescription(receiptResult.merchant);
+    if (receiptCurrency !== currency) {
+      setChosenCurrency(receiptCurrency);
+      resetRate();
+    }
     if (receiptResult.totalCents) {
       setAmountText(centsToInput(receiptResult.totalCents));
       // A receipt total already includes any service charge.
@@ -352,43 +380,30 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     }
   }
 
-  async function uploadReceipt(): Promise<ReceiptAttachment | undefined> {
-    if (!attachReceipt) return undefined;
-    if (!preparedReceipt) return expense?.receipt;
-    if (!selectedGroupId) throw new Error("Choose a group before attaching this receipt.");
-    if (!getToken) throw new Error("Sign in to attach the receipt. Local scanning is still available.");
-    if (uploadedReceipt.current?.id === preparedReceipt.id) return uploadedReceipt.current;
-    const token = await getToken();
-    if (!token) throw new Error("Sign in to attach the receipt.");
-    const storagePath = `private/receipts/${session.accountId}/${preparedReceipt.id}`;
-    const { upload } = await import("@vercel/blob/client");
-    await upload(storagePath, preparedReceipt.blob, {
-      access: "private",
-      handleUploadUrl: "/api/receipts/upload",
-      headers: { Authorization: `Bearer ${token}` },
-      clientPayload: JSON.stringify({ groupId: selectedGroupId, receiptId: preparedReceipt.id }),
-      contentType: "image/webp",
-    });
-    const receipt: ReceiptAttachment = {
-      id: preparedReceipt.id,
-      storagePath,
-      fileName: preparedReceipt.fileName,
-      mimeType: "image/webp",
-      sizeBytes: preparedReceipt.blob.size,
-      width: preparedReceipt.width,
-      height: preparedReceipt.height,
-      merchant: receiptResult?.merchant || undefined,
-      totalCents: receiptResult?.totalCents ?? undefined,
-      receiptDate: receiptResult?.date ?? undefined,
-      createdAt: Date.now(),
-      createdBy: currentPersonId,
+  function newPhoto(bytes: ArrayBuffer): NewPhoto {
+    const { id, blob, width, height, fileName } = preparedReceipt!;
+    return {
+      bytes,
+      replaces: expense?.receipt?.id,
+      receipt: {
+        id,
+        storagePath: `private/receipts/${session.accountId}/${id}`,
+        fileName,
+        mimeType: blob.type as ReceiptAttachment["mimeType"],
+        sizeBytes: blob.size,
+        width,
+        height,
+        merchant: receiptResult?.merchant || undefined,
+        totalCents: receiptResult?.totalCents ?? undefined,
+        receiptDate: receiptResult?.date ?? undefined,
+        createdAt: Date.now(),
+        createdBy: currentPersonId,
+      },
     };
-    uploadedReceipt.current = receipt;
-    return receipt;
   }
 
   async function save() {
-    if (saveInProgress.current || scanning) return;
+    if (saveInProgress.current || preparing) return;
     if (!description.trim()) return setError("Enter a description.");
     if (!amountValid) return setError("Enter a valid amount greater than zero.");
     if (activeIds.length < 2) return setError("Pick at least two people to split with.");
@@ -413,7 +428,9 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     setError("");
     expenseId.current ||= uid();
     try {
-      const receipt = await uploadReceipt();
+      const canAttach = Boolean(selectedGroupId && getToken);
+      const photo = attachReceipt && canAttach && preparedReceipt ? newPhoto(await preparedReceipt.blob.arrayBuffer()) : undefined;
+      const removing = !attachReceipt && canAttach && expense;
       const typed = activeIds.map((personId, index) => ({ personId, owes: owes.get(personId) ?? 0, paid: paid[index] }));
       let money: Partial<Expense> & Pick<Expense, "amount" | "splits">;
       if (foreign) {
@@ -447,12 +464,15 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
         homeCurrency: home,
         splitMethod: keepOwedShares && expense ? expense.splitMethod : method,
         notes: notes.trim() || undefined,
-        receipt,
+        // A new photo joins later, once it has been sent; until then the old one stays.
+        receipt: removing ? undefined : expense?.receipt,
         createdAt: expense?.createdAt ?? Date.now(),
         createdBy: expense?.createdBy ?? currentPersonId,
         ...money,
       };
-      dispatch({ type: expense ? "updateExpense" : "addExpense", expense: record });
+      await saveExpense(expense
+        ? { type: "updateExpense", expense: record, removedReceiptId: removing ? expense.receipt?.id ?? waitingPhoto?.id : undefined }
+        : { type: "addExpense", expense: record }, removing ? null : photo);
     } catch (reason) {
       saveInProgress.current = false;
       setSaving(false);
@@ -472,7 +492,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
           <button className="btn btn-secondary" type="button" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button className="btn btn-primary" type="button" onClick={() => void save()} disabled={saving || scanning}>
+          <button className="btn btn-primary" type="button" onClick={() => void save()} disabled={saving || preparing}>
             {saving ? "Saving…" : "Save"}
           </button>
         </>
@@ -772,7 +792,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
       </div>
       <div className="field receipt-field">
         <span className="field-label">Receipt scan</span>
-        <p className="field-help">Text recognition runs on this device. Nothing is saved until you confirm it.</p>
+        <p className="field-help">The text is read on this device. Nothing is saved until you press Save.</p>
         <label className="btn btn-secondary receipt-picker">
           {scanning ? `Scanning ${Math.round(scanProgress * 100)}%` : "Choose receipt image"}
           <input type="file" accept="image/*" capture="environment" disabled={scanning} onChange={(event) => void chooseReceipt(event.target.files?.[0])} />
@@ -781,15 +801,26 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
           <div className="receipt-suggestion">
             <strong>Suggested details</strong>
             <span>{receiptResult.merchant || "Merchant not found"}</span>
-            <span>{receiptResult.totalCents ? formatMoney(receiptResult.totalCents, currency) : "Total not found"}</span>
+            <span>{receiptResult.totalCents ? formatMoney(receiptResult.totalCents, receiptCurrency) : "Total not found"}</span>
             <span>{receiptResult.date ?? "Date not found"}</span>
             <button className="btn btn-secondary" type="button" onClick={useReceiptDetails}>Use these details</button>
+            {receiptResult.totalCents !== null && receiptResult.sumCents !== null && (
+              <p className="field-help">
+                {receiptResult.sumCents === receiptResult.totalCents
+                  ? "The lines on the receipt add up to this total."
+                  : `The lines we could read add up to ${formatMoney(receiptResult.sumCents, receiptCurrency)}, so check the total.`}
+              </p>
+            )}
           </div>
         )}
-        {(preparedReceipt || expense?.receipt) && (
+        {scanError && <p className="form-error" role="alert">{scanError}{preparedReceipt && " You can still attach the photo."}</p>}
+        {(preparedReceipt || waitingPhoto || expense?.receipt) && (
           <label className="toggle-line">
-            <input type="checkbox" checked={attachReceipt} onChange={(event) => setAttachReceipt(event.target.checked)} disabled={!selectedGroupId || !getToken} />
-            Attach the compressed image to this group expense
+            <input type="checkbox" checked={attachReceipt && Boolean(selectedGroupId && getToken)} onChange={(event) => setAttachReceipt(event.target.checked)} disabled={!selectedGroupId || !getToken} />
+            <span>
+              Keep the photo with this cost
+              <small className="field-help">{selectedGroupId ? "Everyone in the group can see it. Without internet, it is sent later." : "Choose a group to attach a photo."}</small>
+            </span>
           </label>
         )}
       </div>

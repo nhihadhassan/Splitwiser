@@ -65,7 +65,8 @@ const chosen = () => props(named("Currency")).value as string;
 async function open(expense?: Expense) {
   store.current = {
     state, currentPersonId: "me", session: { accountId: "local" }, peopleById: new Map(state.people.map((person) => [person.id, person])),
-    dispatch: (action: { expense: Expense }) => dispatched.push(action.expense),
+    photos: { waiting: [], problems: {} },
+    saveExpense: async (action: { expense: Expense }) => { dispatched.push(action.expense); },
   };
   await act(async () => root.render(<AddExpenseModal onClose={() => undefined} groupId="group-coast" expense={expense} />));
 }
@@ -271,6 +272,7 @@ describe("foreign costs in the list", () => {
     store.current = {
       state, currentPersonId: "me", peopleById: new Map(state.people.map((person) => [person.id, person])),
       dispatch: (action: { expense: Expense }) => dispatched.push(action.expense),
+      photos: { waiting: [], problems: {} },
     };
     await act(async () => root.render(<ExpenseList expenses={state.expenses} settlements={[]} emptyMessage="None" />));
     await act(async () => props(nodes().find((node) => node.getAttribute("class") === "expense-row" || node.className === "expense-row")!).onClick());

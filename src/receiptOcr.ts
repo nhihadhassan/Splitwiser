@@ -1,3 +1,4 @@
+import { isReaderSaved, loadReader, type ReaderLanguage } from "./receiptReader";
 import { parseMoney } from "./utils/money";
 
 export interface ParsedReceipt {
@@ -8,6 +9,10 @@ export interface ParsedReceipt {
   subtotalCents: number | null;
   charges: Array<{ kind: "tax" | "tip" | "discount" | "fee"; cents: number; line: string }>;
   lineItems: Array<{ description: string; cents: number }>;
+  /** What the items, or the subtotal, come to with service, tax and discounts. null when nothing was found to add up. */
+  sumCents: number | null;
+  /** Set when the receipt itself shows it is Brazilian. */
+  currency: "BRL" | null;
 }
 
 const EXCLUDED_TOTAL_LINE = /\b(sub\s*total|tax|tip|gratuity|change|cash|visa|mastercard|amex|debit|credit|payment|tender|balance due)\b/i;
@@ -32,11 +37,18 @@ function amountFrom(token: string): number {
   return sign * parseMoney(token.replace("-", ""));
 }
 
+/** The last amount on a line: earlier ones are unit prices, as in "2 x 32,00 64,00". */
 function centsFromLine(line: string): number | null {
-  MONEY.lastIndex = 0;
-  const match = MONEY.exec(line);
-  return match ? amountFrom(match[1]) : null;
+  const last = [...line.matchAll(MONEY)].pop();
+  return last ? amountFrom(last[1]) : null;
 }
+
+/** "2 x", "0,350 KG x" or "3 UN" on its own, without the name of anything. */
+const QUANTITY = /(?:^|\s)\d+(?:[.,]\d+)?\s*(?:(?:un|und|kg|g|lt|l|ml|p[cç])\b\.?\s*)?[x*](?=\s|$)|(?:^|\s)[x*]\s*\d+(?:[.,]\d+)?(?=\s|$)|(?:^|\s)\d+(?:[.,]\d+)?\s*(?:un|und|kg|p[cç])\b\.?/gi;
+/** Item numbers and barcodes printed before a name. */
+const ITEM_CODE = /^(?:\d{3,}\s+)+(?=\S*[A-Za-zÀ-ÿ])/;
+const nameOf = (line: string) => line.replace(MONEY, " ").replace(QUANTITY, " ").replace(/\s+/g, " ").trim().replace(ITEM_CODE, "");
+const hasName = (text: string) => /[A-Za-zÀ-ÿ]{2}/.test(text);
 
 function formatDate(year: string, month: string, day: string): string {
   return `${year.length === 2 ? `20${year}` : year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
@@ -72,7 +84,6 @@ export function parseReceiptText(rawText: string): ParsedReceipt {
   const totalCandidates: ParsedReceipt["totalCandidates"] = [];
   lines.forEach((line, index) => {
     if (EXCLUDED_TOTAL_LINE.test(line) || subtotalWord.test(line) || isPtCharge(line) || isPtExcluded(line)) return;
-    MONEY.lastIndex = 0;
     for (const match of amounts[index].matchAll(MONEY)) {
       const cents = amountFrom(match[1]);
       if (!(cents > 0)) continue;
@@ -80,7 +91,6 @@ export function parseReceiptText(rawText: string): ParsedReceipt {
       totalCandidates.push({ cents, line, score });
     }
   });
-  totalCandidates.sort((a, b) => b.score - a.score || b.cents - a.cents);
   const charges = lines.flatMap((line, index) => {
     const cents = centsFromLine(amounts[index]);
     if (cents == null || isPtExcluded(line) || !(CHARGE_KIND.test(line) || isPtCharge(line))) return [];
@@ -90,18 +100,30 @@ export function parseReceiptText(rawText: string): ParsedReceipt {
   const lineItems = lines.flatMap((line, index) => {
     const cents = centsFromLine(amounts[index]);
     if (cents == null || EXCLUDED_ITEM_LINE.test(line) || CHARGE_KIND.test(line) || TOTAL_WORD.test(line) || subtotalWord.test(line) || isPtCharge(line) || isPtExcluded(line)) return [];
-    const description = amounts[index].replace(MONEY, "").replace(/[xX]\s*\d+(?:\.\d+)?/g, "").replace(/\s+/g, " ").trim();
-    return description.length >= 2 ? [{ description, cents }] : [];
+    // Brazilian receipts often print the name on one line and "2 UN x 16,00 32,00" on the next.
+    const previous = index > 0 && !HAS_MONEY.test(amounts[index - 1]) ? nameOf(amounts[index - 1]) : "";
+    const description = [nameOf(amounts[index]), previous].find(hasName);
+    return description ? [{ description, cents }] : [];
   });
   const subtotalIndex = lines.findIndex((line) => subtotalWord.test(line));
+  const subtotalCents = subtotalIndex >= 0 ? centsFromLine(amounts[subtotalIndex]) : null;
+  const extras = charges.reduce((sum, charge) => sum + charge.cents, 0);
+  const sums = [lineItems.length ? lineItems.reduce((sum, item) => sum + item.cents, 0) : null, subtotalCents]
+    .flatMap((base) => (base === null ? [] : [base + extras]));
+  // An amount labelled as the total that also adds up beats one that does not.
+  for (const candidate of totalCandidates) if (TOTAL_WORD.test(candidate.line) && sums.includes(candidate.cents)) candidate.score += 50;
+  totalCandidates.sort((a, b) => b.score - a.score || b.cents - a.cents);
+  const totalCents = totalCandidates[0]?.cents ?? null;
   return {
     merchant: merchantFrom(lines),
-    totalCents: totalCandidates[0]?.cents ?? null,
+    totalCents,
     date: parseDate(rawText, portuguese),
     totalCandidates: totalCandidates.slice(0, 5),
-    subtotalCents: subtotalIndex >= 0 ? centsFromLine(amounts[subtotalIndex]) : null,
+    subtotalCents,
     charges,
     lineItems,
+    sumCents: sums.find((sum) => sum === totalCents) ?? sums[0] ?? null,
+    currency: portuguese ? "BRL" : null,
   };
 }
 
@@ -122,31 +144,50 @@ export async function prepareReceiptImage(file: File): Promise<{ blob: Blob; wid
   context.drawImage(source, 0, 0, width, height);
   source.close();
 
-  let quality = 0.86;
-  let blob: Blob | null = null;
-  while (quality >= 0.46) {
-    blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", quality));
-    if (blob && blob.size <= 1_000_000) break;
-    quality -= 0.1;
+  const encode = (type: string, quality: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+  // Safari cannot write WebP and hands back a much larger PNG instead.
+  const type = (await encode("image/webp", 0.86))?.type === "image/webp" ? "image/webp" : "image/jpeg";
+  for (let quality = 0.86; quality >= 0.25; quality -= 0.1) {
+    const blob = await encode(type, quality);
+    if (blob && blob.size <= 1_000_000) return { blob, width, height };
   }
-  if (!blob || blob.size > 1_000_000) throw new Error("Receipt image could not be reduced below 1 MB.");
-  return { blob, width, height };
+  throw new Error("Receipt image could not be reduced below 1 MB.");
 }
 
-export async function scanReceipt(blob: Blob, onProgress?: (progress: number) => void): Promise<{ text: string; parsed: ParsedReceipt }> {
-  const { createWorker } = await import("tesseract.js");
-  const worker = await createWorker("eng", 1, {
-    workerPath: "/tesseract/worker.min.js",
-    corePath: "/tesseract/",
-    langPath: "/tesseract/",
-    logger: (message) => {
-      if (message.status === "recognizing text" && typeof message.progress === "number") onProgress?.(message.progress);
-    },
-  });
+async function readText(blob: Blob, language: ReaderLanguage, onProgress?: (progress: number) => void): Promise<string> {
+  const [{ createWorker }, files] = await Promise.all([import("tesseract.js"), loadReader(language)]);
+  const urls = [files.worker, files.core, files.language].map((file) => URL.createObjectURL(file));
+  const [workerPath, core, model] = urls;
   try {
-    const result = await worker.recognize(blob);
-    return { text: result.data.text, parsed: parseReceiptText(result.data.text) };
+    const worker = await createWorker(language, 1, {
+      workerPath,
+      workerBlobURL: false,
+      // The library checks how these addresses end or adds a file name to them.
+      // After "#" that changes nothing, so it still opens the stored file.
+      corePath: `${core}#.js`,
+      langPath: `${model}#`,
+      // `receiptReader` keeps the files already.
+      cacheMethod: "none",
+      logger: (message) => {
+        if (message.status === "recognizing text" && typeof message.progress === "number") onProgress?.(message.progress);
+      },
+    });
+    try {
+      return (await worker.recognize(blob)).data.text;
+    } finally {
+      await worker.terminate();
+    }
   } finally {
-    await worker.terminate();
+    urls.forEach((url) => URL.revokeObjectURL(url));
   }
+}
+
+export async function scanReceipt(blob: Blob, preferred: ReaderLanguage, onProgress?: (progress: number) => void): Promise<ParsedReceipt> {
+  // Without internet, either language reads the numbers better than nothing.
+  const other = preferred === "por" ? "eng" : "por";
+  const language = !navigator.onLine && !(await isReaderSaved([preferred])) && await isReaderSaved([other]) ? other : preferred;
+  const parsed = parseReceiptText(await readText(blob, language, onProgress));
+  if (language === "por" || !parsed.currency) return parsed;
+  // A Brazilian receipt read with the English model: read it again properly if that is possible.
+  return readText(blob, "por", onProgress).then(parseReceiptText, () => parsed);
 }

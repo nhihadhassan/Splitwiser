@@ -29,6 +29,9 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - The first save of each hour keeps the ledger as it was before that hour in `private/backups/hour-<slot>.json`. There are 336 slots (14 days of hours). A slot is replaced when a change is made in that hour of a later round, so a copy lasts at least 14 days and longer in quiet periods. A backup that fails or takes over 4 seconds is logged and never blocks a save.
 - Backup downloads are for the owner only and leave out sign-in links.
 - Receipt OCR is local and suggestions are never saved without confirmation.
+- A receipt photo never holds up its cost. It waits in its own browser database (`fairshare-photos`) and is sent once every other change is saved, then joined to the cost by an `attachReceipt` change. That change leaves `lastChangeId` alone, so it cannot clash with an edit. An edit removes a photo only by naming it in `removedReceiptId`.
+- Asking to send a photo that already arrived answers `{ stored: true }`, which counts as success.
+- The files in `public/tesseract` are copies from the installed packages, and `receiptReader.test.ts` fails when they differ. After updating `tesseract.js`, copy `worker.min.js`, the two `-lstm.wasm.js` cores and the `4.0.0_best_int` language files again, and change `READER_VERSION`.
 
 ## Latest bug sweep (2026-08-23)
 

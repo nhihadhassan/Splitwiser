@@ -1,3 +1,4 @@
+import { head } from "@vercel/blob";
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { requireAccountId } from "../_lib/auth.js";
 import { spendWrites } from "../_lib/freshness.js";
@@ -6,6 +7,14 @@ import { blobToken, resolveWorkspaceSession } from "../_lib/workspace.js";
 import { assertUploadAllowance } from "../_lib/uploads.js";
 
 type ClientPayload = { groupId?: string; receiptId?: string };
+
+/** The photo arrived earlier and only the reply was lost. */
+class AlreadyStored extends Error {}
+
+const isStored = (path: string) => head(path, { token: blobToken() }).then(() => true, (error: unknown) => {
+  if (error instanceof Error && /does not exist/i.test(error.message)) return false;
+  throw error;
+});
 
 export default {
   async fetch(request: Request): Promise<Response> {
@@ -33,6 +42,7 @@ export default {
           if (!payload.receiptId || !/^[A-Za-z0-9_-]{8,128}$/.test(payload.receiptId)) throw new HttpError(400, "Receipt identifier is invalid.");
           const expectedPath = `private/receipts/${accountId}/${payload.receiptId}`;
           if (pathname !== expectedPath) throw new HttpError(400, "Receipt upload path is invalid.");
+          if (await isStored(expectedPath)) throw new AlreadyStored();
           // Listing earlier uploads counts as a write too.
           if (!await spendWrites("photo", 2)) throw new HttpError(503, "The free storage allowance is almost used up, so photos are paused. The cost can still be saved without one.");
           await assertUploadAllowance(envelope, accountId, blobToken());
@@ -53,6 +63,7 @@ export default {
       });
       return json(result);
     } catch (error) {
+      if (error instanceof AlreadyStored) return json({ stored: true });
       return errorResponse(error, "The receipt upload could not be authorized.");
     }
   },

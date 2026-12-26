@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Expense, Settlement } from "../types";
+import { photoBlob } from "../photos";
 import { useStore } from "../store";
 import { formatMoney, splitEqually } from "../utils/money";
 import {
@@ -32,12 +33,18 @@ export function ExpenseList({
   showNotes?: boolean;
   readOnly?: boolean;
 }) {
-  const { state, dispatch, peopleById, currentPersonId, getToken } = useStore();
+  const { state, dispatch, peopleById, currentPersonId, getToken, photos } = useStore();
   const [openId, setOpenId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Expense | null>(null);
   const [deleting, setDeleting] = useState<Expense | null>(null);
   const [deletingSettlement, setDeletingSettlement] = useState<Settlement | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
+
+  function openPhoto(photo: Blob) {
+    const url = URL.createObjectURL(photo);
+    window.open(url, "_blank", "noopener,noreferrer");
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
 
   async function openReceipt(expense: Expense) {
     if (!expense.receipt || !getToken) return;
@@ -48,12 +55,10 @@ export function ExpenseList({
         cache: "no-store",
       });
       if (!response.ok) throw new Error("Receipt could not be opened.");
-      const url = URL.createObjectURL(await response.blob());
-      window.open(url, "_blank", "noopener,noreferrer");
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      openPhoto(await response.blob());
       setReceiptError(null);
     } catch (error) {
-      setReceiptError(error instanceof Error ? error.message : "Receipt could not be opened.");
+      setReceiptError(!navigator.onLine ? "Connect to the internet to see this photo." : error instanceof Error ? error.message : "Receipt could not be opened.");
     }
   }
 
@@ -255,6 +260,11 @@ export function ExpenseList({
                     View private receipt <span>{Math.ceil(e.receipt.sizeBytes / 1024)} KB</span>
                   </button>
                 )}
+                {photos.waiting.filter((photo) => photo.expenseId === e.id && photo.id !== e.receipt?.id).map((photo) => (
+                  <button key={photo.id} className="receipt-link" type="button" onClick={() => openPhoto(photoBlob(photo))}>
+                    View receipt photo <span>Not sent yet</span>
+                  </button>
+                ))}
                 {receiptError && <p className="form-error" role="status">{receiptError}</p>}
                 <ul className="breakdown">
                   {e.splits.map((s) => {

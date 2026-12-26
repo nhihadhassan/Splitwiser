@@ -47,6 +47,8 @@ import {
 import { ensureReconciliationWorkspace, removeExpenseFromReconciliation, syncExpenseToReconciliation } from "./reconciliation";
 import { seedState } from "./seed";
 import { normalizeExpenseCategory } from "./utils/categories";
+import { removePhotos, savePhoto, type WaitingPhoto } from "./photos";
+import { useWaitingPhotos, type WaitingPhotos } from "./useWaitingPhotos";
 import { useGuardedSignOut } from "./components/useGuardedSignOut";
 
 export const ME = "me";
@@ -61,7 +63,8 @@ export type Action =
   | { type: "updateGroup"; group: Group }
   | { type: "deleteGroup"; groupId: string }
   | { type: "addExpense"; expense: Expense }
-  | { type: "updateExpense"; expense: Expense }
+  | { type: "updateExpense"; expense: Expense; removedReceiptId?: string }
+  | Extract<FinancialMutation, { type: "attachReceipt" }>
   | { type: "updateLinkedExpense"; expense: Expense; reconciliation: ReconciliationState }
   | { type: "deleteExpense"; expenseId: string }
   | { type: "addSettlement"; settlement: Settlement }
@@ -135,6 +138,7 @@ export function reducer(state: AppState, action: Action): AppState {
       };
     case "updateReconciliation":
       return { ...state, reconciliation: action.reconciliation };
+    case "attachReceipt":
     case "setTripStatus":
       return applyFinancialMutation(state, action, state.people[0]?.id ?? ME);
     case "replace":
@@ -221,7 +225,16 @@ interface StoreValue {
   requestSignOut: (() => void) | null;
   undo: { message: string; run: () => void } | null;
   cloud: CloudControls;
+  /** Receipt photos on this device that the server does not have yet. */
+  photos: WaitingPhotos;
+  /**
+   * Saves a cost together with a photo, which is sent later. The photo is stored
+   * before the cost, so one never exists without the other. null gives up a waiting photo.
+   */
+  saveExpense: (mutation: Extract<FinancialMutation, { type: "addExpense" | "updateExpense" }>, photo?: NewPhoto | null) => Promise<void>;
 }
+
+export type NewPhoto = Pick<WaitingPhoto, "receipt" | "bytes" | "replaces">;
 
 const StoreContext = createContext<StoreValue | null>(null);
 
@@ -556,10 +569,11 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
     if (cloudStatus === "synced" && queue.outbox.length) setCloudStatus(navigator.onLine ? "saving" : "offline");
   }, [cloudStatus, queue.outbox.length]);
 
-  const enqueueMutation = useCallback((action: FinancialMutation, offerUndo = false) => {
+  const enqueueMutation = useCallback((action: FinancialMutation, offerUndo = false, id?: string): Promise<unknown> | undefined => {
     const activeSession = sessionRef.current;
     if (!activeSession) return;
-    const command = createCommand(stateRef.current, queueRef.current.outbox, cloudRevision.current, action);
+    const command = createCommand(stateRef.current, queueRef.current.outbox, cloudRevision.current, action, id);
+    let stored: Promise<unknown> | undefined;
     // Apply against the state from the current rendered interaction, then
     // advance the synchronous ref used by offline and undo bookkeeping. A
     // domain error thrown during reducer rendering would unmount the app.
@@ -567,7 +581,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
     stateRef.current = nextState;
     rawDispatch({ type: "hydrate", state: nextState });
     if (!localOnly) {
-      void commitQueue({ add: [command] });
+      stored = commitQueue({ add: [command] });
       setCloudStatus((status) => status === "synced" ? (navigator.onLine ? "saving" : "offline") : status);
     }
     if (offerUndo && action.type === "addExpense") {
@@ -575,7 +589,49 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       setUndoTarget({ expenseId: action.expense.id, commandId: command.id, description: action.expense.description });
       undoTimer.current = window.setTimeout(() => setUndoTarget(null), 8_000);
     }
+    return stored;
   }, [commitQueue, localOnly]);
+
+  const photos = useWaitingPhotos({
+    accountId,
+    enabled: !localOnly && Boolean(session),
+    settled: cloudStatus === "synced" && !queue.outbox.length && signedIn,
+    heldCount: queue.parked.length,
+    getToken,
+    current: useCallback(() => ({
+      state: stateRef.current,
+      commands: [...queueRef.current.outbox, ...queueRef.current.parked.map((entry) => entry.command)],
+      checkedAt: confirmed.current?.at ?? 0,
+    }), []),
+    attach: useCallback(async ({ id, expenseId, receipt, replaces: chosen }: WaitingPhoto) => {
+      // This person's own earlier photo can have landed since they chose this one.
+      const present = stateRef.current.expenses.find((expense) => expense.id === expenseId)?.receipt;
+      const replaces = present && present.createdBy === receipt.createdBy ? present.id : chosen;
+      // The same id every time, so a photo sent from two windows is attached once.
+      await enqueueMutation({ type: "attachReceipt", expenseId, receipt, replaces }, false, `photo-${id}`);
+    }, [enqueueMutation]),
+    checkLedger: useCallback(() => pullFromCloud({ background: true, full: true }), [pullFromCloud]),
+  });
+  const { waiting: waitingPhotos, problems: photoProblems, show: showPhoto, discard: discardPhotos } = photos;
+
+  const saveExpense = useCallback<StoreValue["saveExpense"]>(async (mutation, added) => {
+    const expenseId = mutation.expense.id;
+    const photo: WaitingPhoto | undefined = added ? { ...added, id: added.receipt.id, accountId, expenseId } : undefined;
+    if (photo) {
+      await savePhoto(photo).catch(() => { throw new Error("This device has no room for the photo. Free up some space, or save without it."); });
+    }
+    try {
+      enqueueMutation(mutation, mutation.type === "addExpense");
+    } catch (error) {
+      if (photo) await removePhotos([photo.id]).catch(() => undefined);
+      throw error;
+    }
+    if (photo) showPhoto(photo);
+    if (added !== undefined) {
+      const earlier = waitingPhotos.filter((item) => item.expenseId === expenseId && item.id !== photo?.id && !item.queued);
+      if (earlier.length) await discardPhotos(earlier.map((item) => item.id));
+    }
+  }, [accountId, discardPhotos, enqueueMutation, showPhoto, waitingPhotos]);
 
   const dispatch = useCallback((action: Action) => {
     if (!isMutationAction(action)) {
@@ -592,6 +648,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
     // Storage says whether any window has started sending it.
     const removed = localOnly ? [] : (await commitQueue({ undo: undoTarget.commandId })).removed;
     if (removed.includes(undoTarget.commandId)) {
+      void discardPhotos(waitingPhotos.filter((photo) => photo.expenseId === undoTarget.expenseId).map((photo) => photo.id));
       const without = reducer(stateRef.current, { type: "deleteExpense", expenseId: undoTarget.expenseId });
       const nextState = {
         ...without,
@@ -605,7 +662,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
     } else {
       enqueueMutation({ type: "deleteExpense", expenseId: undoTarget.expenseId });
     }
-  }, [commitQueue, enqueueMutation, localOnly, undoTarget]);
+  }, [commitQueue, discardPhotos, enqueueMutation, localOnly, undoTarget, waitingPhotos]);
 
   const retryCloud = useCallback(async () => {
     if (sessionRef.current && queueRef.current.outbox.length && cloudStatus !== "offline") await flushOutbox();
@@ -632,7 +689,12 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
         mutation = { ...mutation, group: { ...mutation.group, status, closedAt } };
       }
       // Built on what is on screen now, because the person has just chosen to.
-      if (mutation.type === "updateExpense") mutation = { ...mutation, expense: { ...mutation.expense, lastChangeId: changeIdOf(view, mutation) } };
+      if (mutation.type === "updateExpense") {
+        // Photos come and go separately, so the edit keeps whichever one is there now.
+        const { receipt } = itemFor(view, mutation) as Expense;
+        mutation = { ...mutation, expense: { ...mutation.expense, receipt: mutation.removedReceiptId === receipt?.id ? undefined : receipt, lastChangeId: changeIdOf(view, mutation) } };
+      }
+      if (mutation.type === "attachReceipt") mutation = { ...mutation, replaces: (itemFor(view, mutation) as Expense).receipt?.id };
       try {
         const command = createCommand(view, [...queueRef.current.outbox, ...commands], cloudRevision.current, mutation);
         view = applyFinancialMutation(view, command.mutation, activeSession.personId, command.createdAt, command.id);
@@ -657,7 +719,9 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
     await commitQueue({ remove: familyOf(queueRef.current.parked, id).map((entry) => entry.command.id) });
   }, [commitQueue]);
 
-  const pendingCount = queue.outbox.length + queue.parked.length;
+  const unsentPhotos = waitingPhotos.filter((photo) => !photo.queued).length;
+  const photoStuck = Object.keys(photoProblems).length > 0;
+  const pendingCount = queue.outbox.length + queue.parked.length + unsentPhotos;
   const signOut = useGuardedSignOut(accountId, pendingCount, onSignOut);
 
   const peopleById = useMemo(
@@ -667,7 +731,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
 
   const cloud = useMemo<CloudControls>(
     () => ({
-      status: cloudStatus === "synced" && queue.parked.length ? "conflict" : cloudStatus,
+      status: cloudStatus !== "synced" ? cloudStatus : queue.parked.length || photoStuck ? "conflict" : unsentPhotos ? "saving" : "synced",
       error: cloudError,
       lastSavedAt,
       pendingCount,
@@ -684,10 +748,12 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       discardParked,
       lastSavedAt,
       pendingCount,
+      photoStuck,
       pullFromCloud,
       queue,
       retryCloud,
       retryParked,
+      unsentPhotos,
     ],
   );
 
@@ -697,13 +763,15 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       dispatch,
       peopleById,
       cloud,
+      photos,
+      saveExpense,
       session,
       currentPersonId: session.personId,
       getToken: getToken ?? null,
       requestSignOut: signOut.request,
       undo: undoTarget ? { message: `Added ${undoTarget.description}`, run: undoLastExpense } : null,
     }) : null,
-    [cloud, dispatch, getToken, peopleById, session, signOut.request, state, undoLastExpense, undoTarget],
+    [cloud, dispatch, getToken, peopleById, photos, saveExpense, session, signOut.request, state, undoLastExpense, undoTarget],
   );
   if (!value) {
     return (

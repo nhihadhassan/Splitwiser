@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAppShell } from "../appShell";
 import { itemFor, targetOf } from "../domain";
 import { familyOf, type ParkedChange } from "../offline";
+import { photoInTheWay } from "../photos";
+import { isReaderSaved, saveReader } from "../receiptReader";
 import { useStore, type CloudStatus } from "../store";
 import { formatMoney } from "../utils/money";
 import { BackupPanel } from "./BackupPanel";
@@ -64,8 +66,8 @@ function HeldChange({ entry, dependents }: { entry: ParkedChange; dependents: nu
       <strong>{label}</strong>
       {clash ? (
         <>
-          <p>Someone else changed this. Keep yours or theirs?</p>
-          {current && <p className="held-change-note">Theirs: {current.description ?? current.name ?? "a payment"}{current.amount != null && `, ${formatMoney(current.amount, current.homeCurrency)}`}</p>}
+          <p>{mutation.type === "attachReceipt" ? "Someone else added a photo to this cost. Keep yours or theirs?" : "Someone else changed this. Keep yours or theirs?"}</p>
+          {current && mutation.type !== "attachReceipt" && <p className="held-change-note">Theirs: {current.description ?? current.name ?? "a payment"}{current.amount != null && `, ${formatMoney(current.amount, current.homeCurrency)}`}</p>}
         </>
       ) : <p>{removed ? "Someone else removed this." : reason}</p>}
       {code === "stale" && mutation.type === "deleteGroup" && <p className="held-change-note">Trying again deletes the group with everything now in it.</p>}
@@ -96,13 +98,66 @@ function HeldChanges({ parked }: { parked: ParkedChange[] }) {
   );
 }
 
+/** Photos that stopped being sent. Those still on their way need nothing from anyone. */
+function StuckPhotos() {
+  const { state, photos } = useStore();
+  const stuck = photos.waiting.filter((photo) => photos.problems[photo.id]);
+  if (!stuck.length) return null;
+  return (
+    <ul className="held-list" aria-label="Photos that could not be sent">
+      {stuck.map((photo) => {
+        const label = `Photo for “${state.expenses.find((expense) => expense.id === photo.expenseId)?.description ?? "a cost"}”`;
+        const clash = Boolean(photoInTheWay(photo, state));
+        const [again, drop] = clash ? ["Use mine", "Keep theirs"] : ["Try again", "Discard"];
+        return (
+          <li key={photo.id} className="held-change">
+            <strong>{label}</strong>
+            <p>{photos.problems[photo.id]}</p>
+            <p className="held-change-note">The cost itself is saved.</p>
+            <div className="held-change-actions">
+              <button className="btn btn-primary" type="button" aria-label={`${again}: ${label}`} onClick={() => void photos.retry(photo.id)}>{again}</button>
+              <button className="btn btn-secondary" type="button" aria-label={`${drop}: ${label}`} onClick={() => void photos.discard([photo.id])}>{drop}</button>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const READER_LANGUAGES = ["eng", "por"] as const;
+
+/** Lets someone get the receipt reader before they travel. */
+function ReceiptReaderSetting() {
+  const [status, setStatus] = useState<"checking" | "missing" | "saving" | "saved" | "failed">("checking");
+  useEffect(() => {
+    void isReaderSaved([...READER_LANGUAGES]).then((saved) => setStatus(saved ? "saved" : "missing"));
+  }, []);
+  const save = () => {
+    setStatus("saving");
+    saveReader([...READER_LANGUAGES]).then((saved) => setStatus(saved ? "saved" : "failed"), () => setStatus("failed"));
+  };
+  if (status === "checking") return null;
+  if (status === "saved") return <small>Receipts in English and Portuguese can be read without internet.</small>;
+  return (
+    <div>
+      <button className="btn btn-secondary" type="button" disabled={status === "saving"} onClick={save}>
+        {status === "saving" ? "Saving receipt reader…" : "Read receipts offline"}
+      </button>
+      <small role="status">{status === "failed" ? "The receipt reader couldn’t be saved. Check your connection and free space, then try again." : "Saves the English and Portuguese receipt reader on this device, about 6 MB."}</small>
+    </div>
+  );
+}
+
 export function CloudStatusBadge() {
-  const { cloud } = useStore();
+  const { cloud, photos } = useStore();
   const { opensOffline } = useAppShell();
   const [open, setOpen] = useState(false);
   const copy = STATUS_COPY[cloud.status];
   let detail = copy.detail;
   if (cloud.status === "saving" && cloud.queuedCount > 0) detail = `Saving ${changesText(cloud.queuedCount)} online.`;
+  else if (cloud.status === "saving" && photos.waiting.length) detail = photos.waiting.length === 1 ? "Your changes are saved. Sending 1 photo." : `Your changes are saved. Sending ${photos.waiting.length} photos.`;
+  if (cloud.status === "conflict" && !cloud.parked.length) detail = "Your changes are saved, but a photo needs a decision.";
   if (cloud.status === "offline" && cloud.pendingCount > 0) detail = `${changesText(cloud.pendingCount)} waiting to sync when you reconnect.`;
 
   return (
@@ -139,8 +194,10 @@ export function CloudStatusBadge() {
           <div className="cloud-status-dialog-content">
             <p>{cloud.status === "offline" ? detail : cloud.error ?? detail}</p>
             {cloud.parked.length > 0 && <HeldChanges parked={cloud.parked} />}
+            <StuckPhotos />
             {cloud.lastSavedAt && <small>Last saved {new Date(cloud.lastSavedAt).toLocaleString()}</small>}
             {opensOffline && <small>This device can open FairShare without internet. Version {__APP_BUILD__}</small>}
+            {opensOffline && <ReceiptReaderSetting />}
             <BackupPanel />
           </div>
         </Modal>

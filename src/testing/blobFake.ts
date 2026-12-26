@@ -36,8 +36,12 @@ export function createLedgerFake() {
       memory.etag = `etag-${memory.writes + 1}`;
       return { etag: memory.etag };
     },
-    head: async () => { throw new Error("Vercel Blob: The requested blob does not exist"); },
-    del: async () => undefined,
+    head: async (path: string) => {
+      const file = memory.files.get(path);
+      if (!file) throw new Error("Vercel Blob: The requested blob does not exist");
+      return { size: file.body.length, contentType: "image/webp" };
+    },
+    del: async (paths: string | string[]) => { for (const path of [paths].flat()) memory.files.delete(path); },
     list: async ({ prefix }: { prefix: string }) => ({
       blobs: [...memory.files].filter(([path]) => path.startsWith(prefix)).map(([pathname, file]) => ({ pathname, uploadedAt: file.uploadedAt, size: file.body.length })),
       hasMore: false,

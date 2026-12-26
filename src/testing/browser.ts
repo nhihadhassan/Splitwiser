@@ -2,13 +2,18 @@
 // client renderer and src/offline.ts use, which avoids a DOM test dependency.
 import { vi } from "vitest";
 
-type Row = { accountId: string };
+type Row = { accountId: string; id?: string };
 
-/** A single-store IndexedDB whose requests settle in order, one transaction at a time. */
+/** An IndexedDB with one store per database, whose requests settle in order, one transaction at a time. */
 export function fakeIndexedDB() {
-  const rows = new Map<string, unknown>();
+  const databases = new Map<string, Map<string, unknown>>();
+  const rowsOf = (name: string) => {
+    if (!databases.has(name)) databases.set(name, new Map());
+    return databases.get(name)!;
+  };
   let queue = Promise.resolve();
-  const open = () => {
+  const open = (name: string) => {
+    const rows = rowsOf(name);
     const request: Record<string, unknown> = {};
     request.result = {
       objectStoreNames: { contains: () => true },
@@ -25,7 +30,7 @@ export function fakeIndexedDB() {
           objectStore: () => ({
             get: (key: string) => enqueue(() => structuredClone(rows.get(key))),
             getAll: () => enqueue(() => structuredClone([...rows.values()])),
-            put: (row: Row) => { const copy = structuredClone(row); return enqueue(() => { rows.set(copy.accountId, copy); }); },
+            put: (row: Row) => { const copy = structuredClone(row); return enqueue(() => { rows.set(copy.id ?? copy.accountId, copy); }); },
             delete: (key: string) => enqueue(() => { rows.delete(key); }),
           }),
         };
@@ -39,7 +44,7 @@ export function fakeIndexedDB() {
     queueMicrotask(() => (request.onsuccess as () => void)?.());
     return request;
   };
-  return { rows, open };
+  return { rows: rowsOf("splitwiser-private-v3"), photos: rowsOf("fairshare-photos"), open };
 }
 
 class FakeNode {
