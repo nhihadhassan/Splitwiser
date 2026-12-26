@@ -733,6 +733,8 @@
 }
 
 .trip-money {
+  position: relative;
+  overflow: hidden;
   margin-top: 20px;
 }
 
@@ -1431,6 +1433,72 @@
 .trip-payments .btn {
   color: var(--paper);
   background: var(--ink);
+}
+
+.trip-waiting {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.trip-waiting li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-radius: 22px;
+  padding: 16px;
+  background: var(--link-tint);
+}
+
+.trip-waiting p {
+  flex-basis: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.pay-sheet {
+  display: grid;
+  gap: 12px;
+}
+
+.pay-sheet p {
+  margin: 0;
+}
+
+.pay-sheet .pay-amount {
+  font-family: var(--font-title);
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.copy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: 16px;
+  padding: 10px 10px 10px 16px;
+  background: var(--card);
+}
+
+.copy-row > span {
+  display: grid;
+  min-width: 0;
+}
+
+.copy-row small {
+  color: var(--soft);
+}
+
+.copy-row strong {
+  overflow-wrap: anywhere;
+}
+
+.copy-row .btn {
+  flex: 0 0 auto;
+  background: var(--paper);
 }
 
 .trip-other-payment {

@@ -201,6 +201,13 @@ export async function resolveWorkspaceSession(accountId: string): Promise<Stored
 
 const isId = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 160;
 
+/** Anyone who signs in can be asked to confirm a payment, including accounts linked before "claimed" was recorded. */
+function withAccounts({ state, accountLinks }: WorkspaceEnvelopeV3): WorkspaceEnvelopeV3["state"] {
+  const linked = new Set(accountLinks.filter((link) => link.status === "active").map((link) => link.personId));
+  if (state.people.every((person) => person.claimed || !linked.has(person.id))) return state;
+  return { ...state, people: state.people.map((person) => linked.has(person.id) ? { ...person, claimed: true } : person) };
+}
+
 function addsExistingId(state: WorkspaceEnvelopeV3["state"], mutation: MutationCommand["mutation"]): boolean {
   switch (mutation.type) {
     case "addExpense": return state.expenses.some((item) => item.id === mutation.expense.id);
@@ -260,7 +267,7 @@ export async function applyMutationCommand(accountId: string, command: MutationC
     const validated = await validateReceiptMutation(stored.envelope, accountId, stored.session.personId, command);
     let state: WorkspaceEnvelopeV3["state"];
     try {
-      state = applyFinancialMutation(stored.envelope.state, validated.command.mutation, stored.session.personId, Date.now(), command.id);
+      state = applyFinancialMutation(withAccounts(stored.envelope), validated.command.mutation, stored.session.personId, Date.now(), command.id);
     } catch (error) {
       throw new HttpError(400, error instanceof Error ? error.message : "Financial mutation is invalid.", "invalid");
     }

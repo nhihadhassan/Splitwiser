@@ -1,11 +1,14 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Confetti, useAllSquare } from "../components/AllSquare";
 import { Avatar } from "../components/Avatar";
 import { DeferredAddExpenseModal } from "../components/DeferredAddExpenseModal";
 import { ExpenseList } from "../components/ExpenseList";
 import { GroupSettings } from "../components/GroupSettings";
 import { CategoryIcon, GroupBadge, PaymentIcon } from "../components/Icons";
 import { Modal } from "../components/Modal";
+import { ConfirmDialog } from "../components/Dialog";
+import { PaySheet } from "../components/PaySheet";
 import { RollingMoney } from "../components/RollingMoney";
 import { SettleUpModal, type SettlementPrefill } from "../components/SettleUpModal";
 import { SocialThread } from "../components/SocialThread";
@@ -114,7 +117,9 @@ function TripHome({ group, expenses, settlements }: { group: Group; expenses: Ex
   const [adding, setAdding] = useState(false);
   const currency = groupCurrency(state.defaultCurrency, group);
   const closed = group.status === "closed";
-  const balance = useMemo(() => netBalances(buildLedger(state, { groupId: group.id })).get(currentPersonId) ?? 0, [currentPersonId, group.id, state]);
+  const net = useMemo(() => netBalances(buildLedger(state, { groupId: group.id })), [group.id, state]);
+  const balance = net.get(currentPersonId) ?? 0;
+  const [celebrate, celebrated] = useAllSquare(group.id, [...net.values()].some((amount) => amount !== 0), expenses.length > 0);
   const spent = expenses.reduce((sum, expense) => sum + expense.amount, 0);
   const yours = expenses.reduce((sum, expense) => sum + (expense.splits.find((split) => split.personId === currentPersonId)?.owes ?? 0), 0);
   const nameOf = (id: string | undefined) => (id === currentPersonId ? "You" : peopleById.get(id ?? "")?.name ?? "Someone");
@@ -127,6 +132,7 @@ function TripHome({ group, expenses, settlements }: { group: Group; expenses: Ex
   return (
     <>
       <section className="trip-money" aria-label="Your balance">
+        {celebrate && <Confetti onDone={celebrated} />}
         <Link to={tripLink(group.id, "balances")} className="trip-balance">
           <span>{balance > 0 ? "You are owed" : balance < 0 ? "You owe" : "Your balance"}</span>
           <strong className={balance > 0 ? "pos" : balance < 0 ? "neg" : ""}>
@@ -231,11 +237,12 @@ function NextUp({ group }: { group: Group }) {
   );
 }
 
-const CONFETTI = ["#1f3bff", "#ffffff", "#e8245c", "#0a6b5c"];
-
 function Balances({ group, expenses }: { group: Group; expenses: Expense[] }) {
-  const { state, peopleById, currentPersonId } = useStore();
+  const { state, dispatch, peopleById, currentPersonId } = useStore();
   const [settling, setSettling] = useState<SettlementPrefill | "blank" | null>(null);
+  const [paying, setPaying] = useState<SettlementPrefill | null>(null);
+  const [missing, setMissing] = useState<Settlement | null>(null);
+  const waiting = state.settlements.filter((item) => item.groupId === group.id && item.received === false && (item.toId === currentPersonId || item.fromId === currentPersonId));
   const currency = groupCurrency(state.defaultCurrency, group);
   const closed = group.status === "closed";
   const { net, debts } = useMemo(() => {
@@ -246,17 +253,25 @@ function Balances({ group, expenses }: { group: Group; expenses: Expense[] }) {
   const nameOf = (id: string) => (id === currentPersonId ? "You" : peopleById.get(id)?.name ?? "Someone");
   const people = [...group.memberIds].sort((a, b) => (net.get(b) ?? 0) - (net.get(a) ?? 0));
 
-  // Celebrate only when the last payment happens while someone is watching.
-  const hadDebts = useRef(debts.length > 0);
-  const [celebrate, setCelebrate] = useState(false);
-  useEffect(() => {
-    if (hadDebts.current && debts.length === 0 && expenses.length > 0) setCelebrate(true);
-    hadDebts.current = debts.length > 0;
-  }, [debts.length, expenses.length]);
+  const [celebrate, celebrated] = useAllSquare(group.id, debts.length > 0, expenses.length > 0);
 
   return (
     <>
       <h2 className="trip-title">Who owes whom</h2>
+      {!closed && waiting.length > 0 && (
+        <ul className="trip-waiting" aria-label="Payments waiting for a yes">
+          {waiting.map((payment) => {
+            const amount = formatMoney(payment.amount, normalizedCurrency(payment.currency ?? currency));
+            return payment.toId === currentPersonId ? (
+              <li key={payment.id}>
+                <p><strong>{nameOf(payment.fromId)} says they paid you {amount}.</strong> Did it arrive?</p>
+                <button type="button" className="btn btn-primary" onClick={() => dispatch({ type: "confirmSettlement", settlementId: payment.id })}>I got it</button>
+                <button type="button" className="btn btn-secondary" onClick={() => setMissing(payment)}>It didn't arrive</button>
+              </li>
+            ) : <li key={payment.id}><p>Waiting for {nameOf(payment.toId)} to say your {amount} arrived.</p></li>;
+          })}
+        </ul>
+      )}
       <ul className="trip-bars">
         {people.map((id) => {
           const amount = net.get(id) ?? 0;
@@ -281,9 +296,7 @@ function Balances({ group, expenses }: { group: Group; expenses: Expense[] }) {
       <div className="trip-heading"><h2>{group.simplifyDebts ? "Fewest payments" : "Payments to make"}</h2></div>
       {debts.length === 0 && (
         <div className="trip-square" role="status">
-          {celebrate && <span className="trip-confetti" aria-hidden="true" onAnimationEnd={(event) => { if (event.target === event.currentTarget.lastChild) setCelebrate(false); }}>
-            {Array.from({ length: 26 }, (_, index) => <i key={index} style={{ left: `${index * 3.9}%`, background: CONFETTI[index % 4], animationDelay: `${(index % 7) * 0.05}s` }} />)}
-          </span>}
+          {celebrate && <Confetti onDone={celebrated} />}
           <strong>All square</strong>
           <span>{expenses.length ? "Nobody owes anybody anything." : "Balances appear once there is a cost."}</span>
         </div>
@@ -296,7 +309,7 @@ function Balances({ group, expenses }: { group: Group; expenses: Expense[] }) {
             <li key={`${debt.fromId}-${debt.toId}`}>
               <Avatar person={peopleById.get(debt.fromId)} size={40} />
               <span className="trip-what"><strong>{from} {from === "You" ? "pay" : "pays"} {to}</strong><small>{formatMoney(debt.amount, currency)}</small></span>
-              {!closed && <button type="button" className="btn btn-secondary" aria-label={`Record payment from ${from === "You" ? "you" : from} to ${to}`} onClick={() => setSettling(debt)}>Mark paid</button>}
+              {!closed && <button type="button" className="btn btn-secondary" aria-label={`Record payment from ${from === "You" ? "you" : from} to ${to}`} onClick={() => (debt.fromId === currentPersonId ? setPaying(debt) : setSettling(debt))}>{debt.fromId === currentPersonId ? "Pay" : "Mark paid"}</button>}
             </li>
           );
         })}
@@ -309,6 +322,17 @@ function Balances({ group, expenses }: { group: Group; expenses: Expense[] }) {
           <li key={id}><Avatar person={peopleById.get(id)} size={28} /><span>{nameOf(id)}</span><strong>{formatMoney(expenses.reduce((sum, expense) => sum + (expense.splits.find((split) => split.personId === id)?.owes ?? 0), 0), currency)}</strong></li>
         ))}
       </ul>
+      {paying && <PaySheet group={group} debt={paying} currency={currency} onOther={() => { setSettling(paying); setPaying(null); }} onClose={() => setPaying(null)} />}
+      {missing && (
+        <ConfirmDialog
+          title="Remove this payment?"
+          description={`${nameOf(missing.fromId)} will owe you ${formatMoney(missing.amount, normalizedCurrency(missing.currency ?? currency))} again. It's worth asking them first.`}
+          confirmLabel="Remove payment"
+          tone="danger"
+          onCancel={() => setMissing(null)}
+          onConfirm={() => { dispatch({ type: "deleteSettlement", settlementId: missing.id }); setMissing(null); }}
+        />
+      )}
       {settling && <SettleUpModal groupId={group.id} prefill={settling === "blank" ? undefined : settling} onClose={() => setSettling(null)} />}
     </>
   );
