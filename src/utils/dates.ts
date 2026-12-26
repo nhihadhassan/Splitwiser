@@ -47,6 +47,19 @@ export function tripDates(start?: string, end?: string): string {
   return `${from.month} ${from.day} to ${last}, ${to.year}`;
 }
 
+const dayNumber = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
+
+/** "12 days to go", "Day 4 of 11"; empty once a trip is over or when it has no dates. */
+export function tripMoment(start?: string, end?: string, now = today()): string {
+  if (!start || !isValidCalendarDate(start)) return "";
+  const left = dayNumber(start) - dayNumber(now);
+  if (left > 1) return `${left} days to go`;
+  if (left === 1) return "Tomorrow";
+  if (!end || !isValidCalendarDate(end) || now > end) return left === 0 ? "Today" : "";
+  const total = dayNumber(end) - dayNumber(start) + 1;
+  return total === 1 ? "Today" : now === end ? "Last day" : `Day ${1 - left} of ${total}`;
+}
+
 export function monthLabel(date: string): string {
   if (!isValidCalendarDate(date)) return "Date unavailable";
   const [y, m] = date.split("-");

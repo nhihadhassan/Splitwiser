@@ -15,6 +15,8 @@ import { InvitationModal } from "./InvitationModal";
 import { BrandMark, GroupBadge, NavIcon, SignOutIcon } from "./Icons";
 import { loadSocialUnreadSummary } from "../social";
 import { Modal } from "./Modal";
+import { POSTCARD } from "../design/look";
+import { PersonMenu, PostcardNav } from "./PostcardShell";
 import { MovedNotice } from "./MovedNotice";
 import { SiteFooter } from "./SiteFooter";
 import { UpdateNotice } from "./UpdateNotice";
@@ -58,7 +60,7 @@ export function Layout() {
   const openGroup = state.groups.find((group) => group.id === openGroupId && group.status !== "closed");
   const openFriendId = matchPath("/friends/:id", pathname)?.params.id;
   const openFriend = openFriendId !== currentPersonId && openFriendId ? peopleById.get(openFriendId) : undefined;
-  const showGlobalAddExpense = ["/", "/activity", "/groups", "/reconciliation"].includes(pathname);
+  const showGlobalAddExpense = ["/", "/activity", "/groups", "/reconciliation"].includes(pathname) || (POSTCARD && Boolean(openGroup));
 
   return (
     <>
@@ -82,7 +84,7 @@ export function Layout() {
           </button>
         )}
         <CloudStatusBadge />
-        <div className="user">
+        {POSTCARD ? <PersonMenu unread={totalUnread} onInvite={() => setInviting(true)} onInstall={() => setInstalling(true)} /> : <div className="user">
           <Avatar person={me} size={26} />
           <span className="user-name">{me?.name}</span>
           {session.accountId !== "local-owner" && (
@@ -95,7 +97,7 @@ export function Layout() {
               )}
             </UserButton>
           )}
-        </div>
+        </div>}
       </header>
 
       <div className="layout">
@@ -103,7 +105,7 @@ export function Layout() {
           <NavLink to="/" className="side-brand">
             <BrandMark /> FAIRSHARE
           </NavLink>
-          <NavLink to="/" end className="nav-link">
+          <NavLink to={POSTCARD ? "/?view=all" : "/"} end className="nav-link">
             <NavIcon type="overview" /> Overview
           </NavLink>
           <NavLink to="/groups" end className="nav-link">
@@ -172,7 +174,7 @@ export function Layout() {
         <SiteFooter />
       </div>
 
-      <nav className="mobile-nav" aria-label="Primary navigation">
+      {POSTCARD ? <PostcardNav openGroupId={openGroupId} unread={unread} onAdd={() => setAddingExpense(true)} /> : <nav className="mobile-nav" aria-label="Primary navigation">
         <NavLink to="/" end>
           <span><NavIcon type="overview" /></span>
           Overview
@@ -201,7 +203,7 @@ export function Layout() {
           <span aria-hidden="true">•••</span>
           More
         </button>
-      </nav>
+      </nav>}
 
       {showingMore && (
         <Modal title="More" variant="sheet" onClose={() => setShowingMore(false)}>

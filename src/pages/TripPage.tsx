@@ -1,0 +1,301 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Avatar } from "../components/Avatar";
+import { DeferredAddExpenseModal } from "../components/DeferredAddExpenseModal";
+import { ExpenseList } from "../components/ExpenseList";
+import { GroupSettings } from "../components/GroupSettings";
+import { CategoryIcon, GroupBadge, PaymentIcon } from "../components/Icons";
+import { Modal } from "../components/Modal";
+import { RollingMoney } from "../components/RollingMoney";
+import { SettleUpModal, type SettlementPrefill } from "../components/SettleUpModal";
+import { SocialThread } from "../components/SocialThread";
+import { TripScene } from "../components/TripScene";
+import { barColor } from "../design/look";
+import { SCENE_COLOR, sceneFor } from "../design/scenes";
+import { rememberGroup } from "../quickAdd";
+import { useStore } from "../store";
+import { tripLink, tripView, TRIP_VIEWS } from "../tripViews";
+import type { Expense, Group, Settlement } from "../types";
+import { buildLedger, netBalances, rawDebts, simplifyDebts } from "../utils/balances";
+import { groupCurrency, isForeign, normalizedCurrency } from "../utils/currency";
+import { monthDay, tripDates, tripMoment } from "../utils/dates";
+import { formatMoney } from "../utils/money";
+import { NotFoundPage } from "./NotFoundPage";
+
+export function TripPage() {
+  const { groupId } = useParams();
+  const { state } = useStore();
+  const group = state.groups.find((item) => item.id === groupId);
+  return group ? <Trip key={group.id} group={group} /> : <NotFoundPage />;
+}
+
+function Trip({ group }: { group: Group }) {
+  const { state, currentPersonId, session } = useStore();
+  const [search] = useSearchParams();
+  const view = tripView(search);
+  const [switching, setSwitching] = useState(false);
+  const scene = sceneFor(group);
+  const closed = group.status === "closed";
+  const word = group.type === "trip" ? "trip" : "group";
+  const moment = closed ? "Closed" : tripMoment(group.startDate, group.endDate);
+  const dates = tripDates(group.startDate, group.endDate);
+
+  const member = group.memberIds.includes(currentPersonId);
+  useEffect(() => { if (member) rememberGroup(session.accountId, group.id); }, [group.id, member, session.accountId]);
+
+  // The browser's own bar takes the poster's colour while a trip is open.
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    meta?.setAttribute("content", SCENE_COLOR[scene]);
+    return () => meta?.setAttribute("content", barColor());
+  }, [scene]);
+
+  // A tab starts at its top, or at the cost that was tapped.
+  const opened = search.get("open");
+  const arrived = useRef(false);
+  useEffect(() => {
+    const detail = opened && document.getElementById(`expense-detail-${opened}`);
+    if (detail) detail.scrollIntoView({ block: "center" });
+    else if (arrived.current) window.scrollTo(0, 0);
+    arrived.current = true;
+  }, [opened, view]);
+
+  const expenses = useMemo(() => state.expenses.filter((item) => item.groupId === group.id), [group.id, state.expenses]);
+  const settlements = useMemo(() => state.settlements.filter((item) => item.groupId === group.id), [group.id, state.settlements]);
+
+  return (
+    <main className="trip-page">
+      <header className={`trip-hero ${view === "trip" ? "" : "trip-hero-small"}`} style={{ backgroundColor: SCENE_COLOR[scene] }}>
+        <TripScene scene={scene} />
+        <h1>
+          <button type="button" className={`trip-switch ${group.name.length > 18 ? "trip-switch-long" : ""}`} aria-haspopup="dialog" onClick={() => setSwitching(true)}>
+            <span>{group.name}</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+            <span className="sr-only">, switch to another {word}</span>
+          </button>
+        </h1>
+        {(dates || moment) && <p>{[dates, moment].filter(Boolean).join(" · ")}</p>}
+      </header>
+
+      <nav className="trip-tabs" aria-label={`${group.name} sections`}>
+        {TRIP_VIEWS.map(({ id, label }) => (
+          <Link key={id} to={tripLink(group.id, id)} aria-current={view === id ? "page" : undefined}>{label}</Link>
+        ))}
+      </nav>
+
+      <div className="trip-body" key={view}>
+        {closed && <p className="trip-closed">This {word} is closed, so nothing in it can change. {session.capabilities.manageAllGroups ? `Reopen it from ${word} settings if you need to.` : ""}</p>}
+        {view === "trip" && <TripHome group={group} expenses={expenses} settlements={settlements} />}
+        {view === "costs" && <>
+          <h2 className="trip-title">All costs</h2>
+          <ExpenseList expenses={expenses} settlements={settlements} emptyMessage="No costs yet." readOnly={closed} openFirst={opened} />
+        </>}
+        {view === "balances" && <Balances group={group} expenses={expenses} />}
+        {view === "chat" && <>
+          <h2 className="trip-title">Chat</h2>
+          <SocialThread groupId={group.id} scope="group" scopeId={group.id} readOnly={closed} />
+        </>}
+      </div>
+
+      {switching && <SwitchGroup current={group.id} onClose={() => setSwitching(false)} />}
+    </main>
+  );
+}
+
+/** Long enough to be seen after saving, short enough not to repeat on the next visit. */
+const JUST_ADDED_MS = 4_000;
+
+function TripHome({ group, expenses, settlements }: { group: Group; expenses: Expense[]; settlements: Settlement[] }) {
+  const { state, peopleById, currentPersonId, session } = useStore();
+  const [adding, setAdding] = useState(false);
+  const currency = groupCurrency(state.defaultCurrency, group);
+  const closed = group.status === "closed";
+  const balance = useMemo(() => netBalances(buildLedger(state, { groupId: group.id })).get(currentPersonId) ?? 0, [currentPersonId, group.id, state]);
+  const spent = expenses.reduce((sum, expense) => sum + expense.amount, 0);
+  const yours = expenses.reduce((sum, expense) => sum + (expense.splits.find((split) => split.personId === currentPersonId)?.owes ?? 0), 0);
+  const nameOf = (id: string | undefined) => (id === currentPersonId ? "You" : peopleById.get(id ?? "")?.name ?? "Someone");
+
+  const latest = [
+    ...expenses.map((expense) => ({ id: expense.id, at: expense.createdAt, expense, settlement: undefined })),
+    ...settlements.map((settlement) => ({ id: settlement.id, at: settlement.createdAt, expense: undefined, settlement })),
+  ].sort((a, b) => b.at - a.at).slice(0, 5);
+
+  return (
+    <>
+      <section className="trip-money" aria-label="Your balance">
+        <Link to={tripLink(group.id, "balances")} className="trip-balance">
+          <span>{balance > 0 ? "You are owed" : balance < 0 ? "You owe" : "Your balance"}</span>
+          <strong className={balance > 0 ? "pos" : balance < 0 ? "neg" : ""}>
+            {balance === 0 ? "All square" : <RollingMoney cents={Math.abs(balance)} currency={currency} />}
+          </strong>
+        </Link>
+        <dl>
+          <div><dt>Group spent</dt><dd><RollingMoney cents={spent} currency={currency} /></dd></div>
+          <div><dt>Your share</dt><dd><RollingMoney cents={yours} currency={currency} /></dd></div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="latest-title">
+        <div className="trip-heading">
+          <h2 id="latest-title">Latest</h2>
+          {latest.length > 0 && <Link to={tripLink(group.id, "costs")}>All costs</Link>}
+        </div>
+        {latest.length === 0 && (
+          <div className="trip-empty">
+            <p><strong>Nothing here yet.</strong> {closed ? "" : "Add the first cost and everyone sees their share."}</p>
+            {!closed && <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>Add a cost</button>}
+          </div>
+        )}
+        <ul className="trip-list">
+          {latest.map(({ id, at, expense, settlement }) => {
+            const { month, day } = monthDay((expense ?? settlement).date);
+            const fresh = Date.now() - at < JUST_ADDED_MS ? "just-added" : undefined;
+            if (settlement) return (
+              <li key={id} className={fresh}>
+                <Link to={tripLink(group.id, "costs")}>
+                  <span className="activity-icon"><PaymentIcon size={22} /></span>
+                  <span className="trip-what"><strong>{nameOf(settlement.fromId)} paid {settlement.toId === currentPersonId ? "you" : nameOf(settlement.toId)}</strong><small>Payment · {month} {day}</small></span>
+                  <span className="trip-amount"><strong>{formatMoney(settlement.amount, normalizedCurrency(settlement.currency ?? currency))}</strong></span>
+                </Link>
+              </li>
+            );
+            const payers = expense.splits.filter((split) => split.paid > 0);
+            const sharing = expense.splits.filter((split) => split.owes > 0).length;
+            return (
+              <li key={id} className={fresh}>
+                <Link to={tripLink(group.id, "costs", id)}>
+                  <span className={`activity-icon activity-icon-${expense.category}`}><CategoryIcon category={expense.category} size={22} /></span>
+                  <span className="trip-what">
+                    <strong>{expense.description}</strong>
+                    <small>{payers.length === 1 ? nameOf(payers[0].personId) : `${payers.length} people`} paid · {sharing === 1 ? "for 1 person" : `split ${sharing} ways`} · {month} {day}</small>
+                  </span>
+                  <span className="trip-amount">
+                    <strong>{formatMoney(expense.amount, normalizedCurrency(expense.homeCurrency ?? currency))}</strong>
+                    {isForeign(expense) && expense.originalAmountMinor != null && <small>{formatMoney(expense.originalAmountMinor, normalizedCurrency(expense.originalCurrency))}</small>}
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      <section aria-labelledby="people-title">
+        <div className="trip-heading"><h2 id="people-title">{group.memberIds.length} {group.memberIds.length === 1 ? "person" : "people"}</h2></div>
+        <ul className="trip-people">
+          {group.memberIds.map((id) => <li key={id}><Avatar person={peopleById.get(id)} size={44} /><span>{nameOf(id)}</span></li>)}
+        </ul>
+      </section>
+
+      {session.capabilities.manageAllGroups && (
+        <details className="trip-settings">
+          <summary>{group.type === "trip" ? "Trip" : "Group"} settings</summary>
+          <GroupSettings group={group} />
+        </details>
+      )}
+      {adding && <DeferredAddExpenseModal groupId={group.id} onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
+const CONFETTI = ["#1f3bff", "#ffffff", "#e8245c", "#0a6b5c"];
+
+function Balances({ group, expenses }: { group: Group; expenses: Expense[] }) {
+  const { state, peopleById, currentPersonId } = useStore();
+  const [settling, setSettling] = useState<SettlementPrefill | "blank" | null>(null);
+  const currency = groupCurrency(state.defaultCurrency, group);
+  const closed = group.status === "closed";
+  const { net, debts } = useMemo(() => {
+    const ledger = buildLedger(state, { groupId: group.id });
+    return { net: netBalances(ledger), debts: group.simplifyDebts ? simplifyDebts(ledger) : rawDebts(ledger) };
+  }, [group, state]);
+  const most = Math.max(1, ...group.memberIds.map((id) => Math.abs(net.get(id) ?? 0)));
+  const nameOf = (id: string) => (id === currentPersonId ? "You" : peopleById.get(id)?.name ?? "Someone");
+  const people = [...group.memberIds].sort((a, b) => (net.get(b) ?? 0) - (net.get(a) ?? 0));
+
+  // Celebrate only when the last payment happens while someone is watching.
+  const hadDebts = useRef(debts.length > 0);
+  const [celebrate, setCelebrate] = useState(false);
+  useEffect(() => {
+    if (hadDebts.current && debts.length === 0 && expenses.length > 0) setCelebrate(true);
+    hadDebts.current = debts.length > 0;
+  }, [debts.length, expenses.length]);
+
+  return (
+    <>
+      <h2 className="trip-title">Who owes whom</h2>
+      <ul className="trip-bars">
+        {people.map((id) => {
+          const amount = net.get(id) ?? 0;
+          const you = id === currentPersonId;
+          return (
+            <li key={id}>
+              <Avatar person={peopleById.get(id)} size={40} />
+              <div>
+                <span className="trip-bar-label">
+                  <strong>{nameOf(id)}</strong>
+                  <span className={amount > 0 ? "pos" : amount < 0 ? "neg" : ""}>
+                    {amount === 0 ? "settled" : `${amount > 0 ? (you ? "get back" : "gets back") : you ? "owe" : "owes"} ${formatMoney(Math.abs(amount), currency)}`}
+                  </span>
+                </span>
+                <span className={`trip-bar ${amount > 0 ? "pos" : amount < 0 ? "neg" : ""}`} style={{ clipPath: `inset(0 ${amount === 0 ? 100 : 97 - (97 * Math.abs(amount)) / most}% 0 0 round 9px)` }} aria-hidden="true" />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="trip-heading"><h2>{group.simplifyDebts ? "Fewest payments" : "Payments to make"}</h2></div>
+      {debts.length === 0 && (
+        <div className="trip-square" role="status">
+          {celebrate && <span className="trip-confetti" aria-hidden="true" onAnimationEnd={(event) => { if (event.target === event.currentTarget.lastChild) setCelebrate(false); }}>
+            {Array.from({ length: 26 }, (_, index) => <i key={index} style={{ left: `${index * 3.9}%`, background: CONFETTI[index % 4], animationDelay: `${(index % 7) * 0.05}s` }} />)}
+          </span>}
+          <strong>All square</strong>
+          <span>{expenses.length ? "Nobody owes anybody anything." : "Balances appear once there is a cost."}</span>
+        </div>
+      )}
+      <ul className="trip-payments">
+        {debts.map((debt) => {
+          const from = nameOf(debt.fromId);
+          const to = debt.toId === currentPersonId ? "you" : nameOf(debt.toId);
+          return (
+            <li key={`${debt.fromId}-${debt.toId}`}>
+              <Avatar person={peopleById.get(debt.fromId)} size={40} />
+              <span className="trip-what"><strong>{from} {from === "You" ? "pay" : "pays"} {to}</strong><small>{formatMoney(debt.amount, currency)}</small></span>
+              {!closed && <button type="button" className="btn btn-secondary" aria-label={`Record payment from ${from === "You" ? "you" : from} to ${to}`} onClick={() => setSettling(debt)}>Mark paid</button>}
+            </li>
+          );
+        })}
+      </ul>
+      {!closed && expenses.length > 0 && <button type="button" className="btn btn-secondary trip-other-payment" onClick={() => setSettling("blank")}>Record another payment</button>}
+
+      <div className="trip-heading"><h2>Each person's share</h2></div>
+      <ul className="trip-shares">
+        {group.memberIds.map((id) => (
+          <li key={id}><Avatar person={peopleById.get(id)} size={28} /><span>{nameOf(id)}</span><strong>{formatMoney(expenses.reduce((sum, expense) => sum + (expense.splits.find((split) => split.personId === id)?.owes ?? 0), 0), currency)}</strong></li>
+        ))}
+      </ul>
+      {settling && <SettleUpModal groupId={group.id} prefill={settling === "blank" ? undefined : settling} onClose={() => setSettling(null)} />}
+    </>
+  );
+}
+
+function SwitchGroup({ current, onClose }: { current: string; onClose: () => void }) {
+  const { state } = useStore();
+  const groups = [...state.groups].sort((a, b) => Number(a.status === "closed") - Number(b.status === "closed") || b.createdAt - a.createdAt);
+  return (
+    <Modal title="Trips and groups" variant="sheet" onClose={onClose}>
+      <div className="mobile-more-sheet">
+        {groups.map((group) => (
+          <Link key={group.id} to={tripLink(group.id)} onClick={onClose} aria-current={group.id === current ? "true" : undefined}>
+            <GroupBadge type={group.type} name={group.name} icon={group.icon} size={36} />
+            <span className="trip-what"><strong>{group.name}</strong><small>{group.status === "closed" ? "Closed" : tripMoment(group.startDate, group.endDate) || `${group.memberIds.length} people`}</small></span>
+            {group.id === current && <span aria-hidden="true">✓</span>}
+          </Link>
+        ))}
+        <Link to="/groups" onClick={onClose}>See all groups</Link>
+      </div>
+    </Modal>
+  );
+}

@@ -1,28 +1,39 @@
-# Warm Ledger Design System
+# FairShare design: Postcard
 
-FairShare should feel like a carefully kept travel notebook: warm, legible, restrained, and dependable. Financial meaning has priority over decoration.
+Each trip is a poster with its own colour and scenery. The app around it stays quiet so the money is easy to read.
 
-## Foundation
+All colours, type, corners and motion are settings at the top of `src/design/postcard.css`. Use the settings, not new values. Existing pages follow the same settings through the shared `--color-*` and `--button-*` names in `src/styles.css`.
 
-- Warm charcoal surfaces with parchment text and a muted gold accent
-- Green for money owed to the signed-in person; warm red for money they owe
-- Serif display type for page titles; Geist for labels, controls, and dense financial content
-- Continuous ledger rows for transaction-heavy screens; use containers only where hierarchy benefits
-- Destination-aware group icons may vary by group type, but public source assets remain generic and synthetic
+## Colour
 
-## Interaction
+- Poster colours come from `src/design/scenes.ts`: yellow beach, coral mountains, lilac city, mint home. They stay the same in light and dark, so text on them is always near-black.
+- The beach poster is ipê yellow, cobalt, white and a black-and-white promenade wave.
+- Cobalt means "you can press this". Yellow, outside posters, is only for what a typed line was understood to mean and for being all square.
+- Teal means you get money. Orange means you owe. Always say it in words too.
+- Light and dark follow the phone. Text contrast is at least 4.5 to 1.
 
-- Minimum 44 px touch targets on compact mobile layouts
-- Visible keyboard focus on every interactive control
-- Dialog focus is trapped and returned to the trigger
-- Do not rely on hover to reveal necessary actions
-- Reduced-motion preferences disable nonessential transitions
-- Offline, empty, conflict, loading, and read-only states use plain language and preserve the next safe action
+## Type
+
+- Unbounded for titles and the one big number on a screen. Onest for everything else.
+- Both are bundled with the app. Nothing is loaded from another site.
+- Money uses equal-width figures. Text boxes are at least 16 px, or an iPhone zooms in.
 
 ## Layout
 
-At 320 px and 390 px, primary actions remain reachable without horizontal scrolling. The mobile Add action is central and visually distinct. Dense reconciliation controls belong only in the advanced owner workspace; the default review surface presents one decision at a time.
+- Phones first: 320 to 430 px wide, main actions in the lower half, targets at least 44 px.
+- Tabs: Trip, Costs, add, Balances, Chat. They follow the open group. Everything else is behind the person's face, top right.
+- Dialogs are sheets from the bottom on phones, and lift above the keyboard.
+- Wide screens keep the side list and show the tabs under the poster.
+- Tabs live in the address (`/groups/<id>?view=balances`), so a refresh and old links work.
 
-## Content
+## Motion
 
-Say “You owe,” “Owes you,” “Paid by,” and “Your share” instead of exposing accounting jargon. Explain why a control is unavailable. Never display raw account identifiers, Blob paths, session tokens, or OCR text.
+- Quick (160 ms): presses. Clear (340 ms): sheets, tabs, new rows. Loud (under 2 s): confetti when a group becomes all square.
+- Animate only `transform`, `opacity` and `clip-path`.
+- With reduced motion, things fade, the scenery holds still and there is no confetti.
+
+## Going back
+
+`SPLITWISER_LOOK=ledger npm run build` builds the earlier dark design with its old tabs and pages. Set the same variable in Vercel and release again to return to it. Nothing stored changes. The home-screen colours in `public/manifest.webmanifest` were `#191b1d`.
+
+Reconciliation keeps its own stylesheet and takes only this look's colours, type and corners.

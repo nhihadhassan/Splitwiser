@@ -25,6 +25,7 @@ export function ExpenseList({
   showCategory = false,
   showNotes = false,
   readOnly = false,
+  openFirst = null,
 }: {
   expenses: Expense[];
   settlements: Settlement[];
@@ -32,9 +33,11 @@ export function ExpenseList({
   showCategory?: boolean;
   showNotes?: boolean;
   readOnly?: boolean;
+  /** Id of the cost to show opened. */
+  openFirst?: string | null;
 }) {
   const { state, dispatch, peopleById, currentPersonId, getToken, photos } = useStore();
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(openFirst);
   const [editing, setEditing] = useState<Expense | null>(null);
   const [deleting, setDeleting] = useState<Expense | null>(null);
   const [deletingSettlement, setDeletingSettlement] = useState<Settlement | null>(null);

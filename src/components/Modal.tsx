@@ -109,8 +109,24 @@ export function Modal({
     };
   }, [initialFocusRef]);
 
+  // An iPhone lays its keyboard over the page, so a sheet has to lift itself above it.
+  const backdropRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const screen = window.visualViewport;
+    if (!screen) return;
+    const lift = () => {
+      const covered = screen.scale > 1.01 ? 0 : Math.max(0, window.innerHeight - screen.height - screen.offsetTop);
+      backdropRef.current?.style.setProperty("--keyboard", `${Math.round(covered)}px`);
+    };
+    lift();
+    screen.addEventListener("resize", lift);
+    screen.addEventListener("scroll", lift);
+    return () => { screen.removeEventListener("resize", lift); screen.removeEventListener("scroll", lift); };
+  }, []);
+
   return createPortal(
     <div
+      ref={backdropRef}
       className={`modal-backdrop modal-backdrop-${variant}`}
       onMouseDown={(e) => {
         if (!closeDisabled && closeOnBackdrop && e.target === e.currentTarget) onCloseRef.current();
