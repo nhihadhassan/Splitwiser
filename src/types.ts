@@ -43,6 +43,11 @@ export interface Person {
   payPal?: string;
 }
 
+export interface DailyBudget {
+  currency: CurrencyCode;
+  amounts: { category: ExpenseCategory; amountMinor: number }[];
+}
+
 export interface Group {
   id: string;
   name: string;
@@ -59,6 +64,8 @@ export interface Group {
   homeCurrency?: CurrencyCode;
   /** Manual override for the destination icon; falls back to name-based detection. */
   icon?: DestinationMotif;
+  /** The least one person should plan on for a day. An empty list means it was cleared. */
+  dailyBudget?: DailyBudget;
   /** Id of the last change applied to this item. Written when the change is applied. */
   lastChangeId?: string;
 }

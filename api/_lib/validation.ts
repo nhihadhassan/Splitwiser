@@ -54,6 +54,15 @@ function group(value: unknown): void {
   for (const key of ["startDate", "endDate"]) if (item[key]) date(item[key], key);
   optional(item.homeCurrency, "currency", (v, f) => text(v, f, 8));
   optional(item.icon, "icon", (v, f) => text(v, f, 64));
+  optional(item.dailyBudget, "daily budget", (value) => {
+    const budget = object(value, "daily budget");
+    check(typeof budget.currency === "string" && /^[A-Z]{3}$/.test(budget.currency), "currency");
+    list(budget.amounts, "daily budget", 12).forEach((entry) => {
+      const part = object(entry, "daily budget");
+      required(part.category, "category");
+      check(Number.isSafeInteger(part.amountMinor) && (part.amountMinor as number) >= 0 && (part.amountMinor as number) <= 100_000_000, "amount");
+    });
+  });
 }
 
 function allocations(value: unknown): void {
