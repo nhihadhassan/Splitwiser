@@ -1,5 +1,6 @@
 import type { FinancialMutation } from "../../src/types.js";
 import { isValidCalendarDate } from "../../src/utils/dates.js";
+import { MAX_PICKS } from "../../src/picks.js";
 import { isPayPalName } from "../../src/utils/payPal.js";
 import { isWebLink } from "../../src/utils/webLink.js";
 import { HttpError } from "./http.js";
@@ -122,6 +123,13 @@ function expense(value: unknown): void {
   optional(item.receipt, "receipt", receipt);
   optional(item.receiptAllocation, "receipt allocation", receiptAllocation);
   optional(item.tripItemId, "place", required);
+  optional(item.picks, "items", (value) => list(value, "items", MAX_PICKS).forEach((entry) => {
+    const pick = object(entry, "item");
+    required(pick.id, "item id");
+    required(pick.label, "item name", 120);
+    check(Number.isSafeInteger(pick.minor) && (pick.minor as number) > 0 && (pick.minor as number) <= 100_000_000, "item amount");
+    list(pick.by, "item people", 200).forEach((id) => required(id, "item person"));
+  }));
 }
 
 function tripItem(value: unknown): void {
@@ -170,6 +178,13 @@ export function validateMutation(value: FinancialMutation): void {
       required(mutation.expenseId, "expense id");
       receipt(mutation.receipt);
       return optional(mutation.replaces, "replaced receipt", required);
+    case "pickItems":
+      required(mutation.expenseId, "expense id");
+      return list(mutation.picks, "items", MAX_PICKS).forEach((value) => {
+        const pick = object(value, "item");
+        required(pick.id, "item id");
+        check(typeof pick.on === "boolean", "item");
+      });
     case "updateLinkedExpense":
       expense(mutation.expense);
       object(mutation.reconciliation, "reconciliation");

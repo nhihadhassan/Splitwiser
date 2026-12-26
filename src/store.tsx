@@ -72,7 +72,7 @@ export type Action =
   | { type: "deleteSettlement"; settlementId: string }
   | { type: "setTripStatus"; groupId: string; status: "open" | "closed"; reason?: string; allowUnreconciled?: boolean }
   | { type: "updateReconciliation"; reconciliation: ReconciliationState }
-  | Extract<FinancialMutation, { type: "addTripItems" | "updateTripItem" | "deleteTripItem" | "setTripMarks" | "confirmSettlement" | "setPayPal" }>
+  | Extract<FinancialMutation, { type: "addTripItems" | "updateTripItem" | "deleteTripItem" | "setTripMarks" | "confirmSettlement" | "setPayPal" | "pickItems" }>
   | { type: "applyCommand"; mutation: FinancialMutation; actorPersonId: string }
   | { type: "replace"; state: AppState }
   | { type: "hydrate"; state: AppState };
@@ -147,6 +147,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case "deleteTripItem":
     case "setTripMarks":
     case "confirmSettlement":
+    case "pickItems":
     case "setPayPal":
     case "setTripStatus":
       return applyFinancialMutation(state, action, state.people[0]?.id ?? ME);

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Expense, Settlement } from "../types";
 import { photoBlob } from "../photos";
 import { useStore } from "../store";
+import { ItemPicker } from "./ItemPicker";
 import { formatMoney, splitEqually } from "../utils/money";
 import {
   expenseCurrency, formatRate, hasOriginalSplits, isForeign, normalizedCurrency, rateSource, settlementCurrency, splitsFromOriginals,
@@ -77,6 +78,7 @@ export function ExpenseList({
       type: "updateExpense",
       expense: {
         ...expense,
+        picks: undefined,
         splitMethod: personId ? "percentage" : "equally",
         splits: originalTotal
           ? splitsFromOriginals(expense.amount, expense.splits.map((split, index) => ({ ...split, owesOriginal: owes[index] })))
@@ -269,6 +271,7 @@ export function ExpenseList({
                   </button>
                 ))}
                 {receiptError && <p className="form-error" role="status">{receiptError}</p>}
+                {e.picks && <ItemPicker expense={e} readOnly={expenseReadOnly} />}
                 <ul className="breakdown">
                   {e.splits.map((s) => {
                     const person = peopleById.get(s.personId);
