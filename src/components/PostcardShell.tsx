@@ -10,6 +10,7 @@ import { AppLockModal } from "./AppLock";
 import { Avatar } from "./Avatar";
 import { preloadAddExpenseModal } from "./DeferredAddExpenseModal";
 import { NavIcon, SignOutIcon } from "./Icons";
+import { GoogleReadingModal } from "./GoogleReadingModal";
 import { canInstall } from "./InstallModal";
 import { Modal } from "./Modal";
 import { PayPalModal } from "./PayPalModal";
@@ -96,6 +97,7 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const [payPal, setPayPal] = useState(false);
   const [lock, setLock] = useState(false);
+  const [reading, setReading] = useState(false);
   const me = peopleById.get(currentPersonId);
   const close = () => setOpenedAt(null);
   const choose = (action: () => void) => () => { close(); action(); };
@@ -115,12 +117,14 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
             {session.capabilities.reconcile && <Link to="/reconciliation" onClick={close}><NavIcon type="reconciliation" /> Reconciliation</Link>}
             <button type="button" onClick={choose(() => setPayPal(true))}><NavIcon type="settlements" /> How friends pay you</button>
             <button type="button" onClick={choose(() => setLock(true))}><NavIcon type="overview" /> App lock</button>
+            {session.capabilities.readPictures && <button type="button" onClick={choose(() => setReading(true))}><NavIcon type="expenses" /> Read pictures with Google</button>}
             {canInstall() && <button type="button" onClick={choose(onInstall)}><NavIcon type="overview" /> Add to your phone</button>}
             {session.accountId !== "local-owner" && <AccountItem onChoose={close} />}
             {requestSignOut && <button type="button" onClick={choose(requestSignOut)}><span className="nav-mark"><SignOutIcon /></span> Sign out</button>}
           </div>
         </Modal>
       )}
+      {reading && <GoogleReadingModal onClose={() => setReading(false)} />}
       {lock && <AppLockModal onClose={() => setLock(false)} />}
       {payPal && <PayPalModal onClose={() => setPayPal(false)} />}
     </>

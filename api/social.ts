@@ -1,6 +1,6 @@
 import type { Reaction } from "../src/types.js";
+import { readerAccess } from "./_lib/access.js";
 import { requireAccountId } from "./_lib/auth.js";
-import { currentAccess, recordAccess, type CheckedAccess } from "./_lib/freshness.js";
 import { errorResponse, HttpError, json, methodNotAllowed, readJson } from "./_lib/http.js";
 import { createSocial, deleteSocial, editSocial, listAllSocial, listSocial, markSocialRead, reactToSocial, unreadSocialSummary } from "./_lib/social.js";
 import { resolveWorkspaceSession } from "./_lib/workspace.js";
@@ -15,14 +15,6 @@ type SocialBody = {
   emoji?: Reaction["emoji"];
   cursor?: number;
 };
-
-/** An open chat asks every few seconds, so the ledger is only read when it may have changed. */
-async function readerAccess(accountId: string): Promise<CheckedAccess> {
-  const checked = await currentAccess(accountId);
-  if (checked) return checked;
-  const { envelope, session } = await resolveWorkspaceSession(accountId);
-  return recordAccess(envelope, session);
-}
 
 export default {
   async fetch(request: Request): Promise<Response> {

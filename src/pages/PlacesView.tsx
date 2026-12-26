@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { usualTasks } from "../checklist";
+import { askGoogle, mayAskGoogle } from "../assist";
 import { Avatar } from "../components/Avatar";
 import { DeferredAddExpenseModal } from "../components/DeferredAddExpenseModal";
 import { DeferredMap } from "../components/DeferredMap";
@@ -23,7 +24,7 @@ type Open =
   | null;
 
 export function PlacesView({ group }: { group: Group }) {
-  const { state, dispatch, peopleById, currentPersonId } = useStore();
+  const { state, dispatch, peopleById, currentPersonId, session, getToken } = useStore();
   const closed = group.status === "closed";
   const member = group.memberIds.includes(currentPersonId);
   const canMark = member && !closed;
@@ -70,6 +71,21 @@ export function PlacesView({ group }: { group: Group }) {
     setOpen({ what: "form", kind: read.kind, start: read });
   }
 
+  const [picture, setPicture] = useState<"" | "reading" | string>("");
+  const asksGoogle = session.capabilities.readPictures && getToken && mayAskGoogle(session.accountId);
+  async function readScreenshot(file: File | undefined) {
+    if (!file || !getToken) return;
+    setPicture("reading");
+    try {
+      const { prepareReceiptImage } = await import("../receiptOcr");
+      const { place } = await askGoogle("place", (await prepareReceiptImage(file)).blob, getToken);
+      setPicture(place ? "" : "No place is named in that picture. Type it above instead.");
+      if (place) setOpen({ what: "form", kind: "place", start: { kind: "place", ...place } });
+    } catch (reason) {
+      setPicture(reason instanceof Error && navigator.onLine ? reason.message : "Reading a screenshot needs internet.");
+    }
+  }
+
   async function paste() {
     try {
       const text = await navigator.clipboard.readText();
@@ -114,6 +130,12 @@ export function PlacesView({ group }: { group: Group }) {
             ? <button type="submit" className="btn btn-primary" disabled={!line.trim()}>Add</button>
             : <button type="button" className="btn btn-primary" onClick={() => void paste()}>Paste</button>}
         </form>
+      )}
+      {!closed && asksGoogle && (
+        <div className="places-picture">
+          <label className="btn btn-secondary receipt-picker">{picture === "reading" ? "Reading…" : "From a screenshot"}<input type="file" accept="image/*" disabled={picture === "reading"} onChange={(event) => { void readScreenshot(event.target.files?.[0]); event.target.value = ""; }} /></label>
+          {picture && picture !== "reading" && <p role="alert">{picture}</p>}
+        </div>
       )}
       {!closed && items.every((item) => item.kind === "task") && (
         <p className="places-hint">Airbnb and Booking links become a stay. Google Maps, TikTok and Instagram links become a place everyone can vote on.</p>

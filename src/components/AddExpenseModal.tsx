@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import type { Expense, ExpenseSplit, FxSnapshot, ReceiptAttachment, SplitMethod } from "../types";
 import { useAppShell } from "../appShell";
 import { POSTCARD } from "../design/look";
+import { askGoogle, mayAskGoogle } from "../assist";
 import { saveReader } from "../receiptReader";
 import { uid, useStore, type NewPhoto } from "../store";
 import { centsToInput, exactMoney as formatMoney, parseMoney, percentageInputsFromAmounts, splitByWeights, splitEqually } from "../utils/money";
@@ -129,6 +130,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   const [saving, setSaving] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [preparedReceipt, setPreparedReceipt] = useState<{ blob: Blob; width: number; height: number; fileName: string; id: string } | null>(null);
+  const [readByGoogle, setReadByGoogle] = useState(false);
   const [receiptResult, setReceiptResult] = useState<ParsedReceipt | null>(null);
   const [scanError, setScanError] = useState("");
   const [attachReceipt, setAttachReceipt] = useState(Boolean(expense?.receipt || waitingPhoto));
@@ -457,7 +459,13 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
       // The photo is worth keeping even when its text cannot be read.
       setPreparedReceipt({ ...prepared, fileName: file.name, id: uid() });
       setAttachReceipt(true);
-      setReceiptResult(await scanReceipt(prepared.blob, currency === "BRL" ? "por" : "eng", setScanProgress));
+      const byGoogle = session.capabilities.readPictures && getToken && navigator.onLine && mayAskGoogle(session.accountId)
+        ? await askGoogle("receipt", prepared.blob, getToken).then(({ receipt }) => receipt, () => null)
+        : null;
+      // Anything Google cannot do, the phone tries itself.
+      const useful = byGoogle && (byGoogle.totalCents !== null || byGoogle.lineItems.length > 0);
+      setReadByGoogle(Boolean(useful));
+      setReceiptResult(useful ? byGoogle : await scanReceipt(prepared.blob, currency === "BRL" ? "por" : "eng", setScanProgress));
     } catch (reason) {
       setScanError(reason instanceof Error ? reason.message : "The text on this receipt could not be read.");
     } finally {
@@ -664,7 +672,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
         : ratePanel;
   const receiptPicker = (
     <label className="btn btn-secondary receipt-picker">
-      {scanning ? `Scanning ${Math.round(scanProgress * 100)}%` : "Choose receipt image"}
+      {scanning ? (scanProgress ? `Scanning ${Math.round(scanProgress * 100)}%` : "Reading…") : "Choose receipt image"}
       <input type="file" accept="image/*" capture="environment" disabled={scanning} onChange={(event) => void chooseReceipt(event.target.files?.[0])} />
     </label>
   );
@@ -672,7 +680,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
     <>
       {receiptResult && (
         <div className="receipt-suggestion">
-          <strong>Suggested details</strong>
+          <strong>{readByGoogle ? "Suggested by Google. Check it" : "Suggested details"}</strong>
           <span>{receiptResult.merchant || "Merchant not found"}</span>
           <span>{receiptResult.totalCents ? formatMoney(receiptResult.totalCents, receiptCurrency) : "Total not found"}</span>
           <span>{receiptResult.date ?? "Date not found"}</span>

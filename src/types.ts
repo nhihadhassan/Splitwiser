@@ -17,6 +17,8 @@ export interface FxSnapshot {
 export type AccountRole = "owner" | "member";
 
 export interface CapabilitySet {
+  /** Set when the server has a key for reading pictures with Google. */
+  readPictures?: boolean;
   manageInvites: boolean;
   manageAllGroups: boolean;
   reconcile: boolean;

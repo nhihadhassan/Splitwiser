@@ -1459,6 +1459,12 @@
   background: var(--ink);
 }
 
+.places-picture {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .trip-page .recap {
   /* Keeps the hidden words in each card inside the strip; loose, they widen the whole page on phones. */
   position: relative;
