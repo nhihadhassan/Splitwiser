@@ -41,7 +41,15 @@ vi.mock("@vercel/blob", () => {
 
 vi.mock("@clerk/backend", () => ({
   createClerkClient: vi.fn(() => ({
-    users: { getUser: vi.fn(async () => ({ publicMetadata: { splitwiserPersonId: memory.personClaim } })) },
+    users: {
+      getUser: vi.fn(async (id: string) => {
+        if (id.startsWith("moved-")) throw Object.assign(new Error("Not Found"), { status: 404 });
+        return { publicMetadata: { splitwiserPersonId: memory.personClaim } };
+      }),
+      getUserList: vi.fn(async ({ externalId }: { externalId: string[] }) => ({
+        data: externalId[0] === "moved-sam" ? [{ publicMetadata: { splitwiserPersonId: "person-sam" } }] : [],
+      })),
+    },
     invitations: { createInvitation: vi.fn() },
   })),
 }));
@@ -94,6 +102,11 @@ describe("Clerk and Blob workspace integration", () => {
     memory.envelope!.accountLinks.push({ accountId: "account-sam", personId: "person-sam", role: "member", status: "active", linkedAt: 1 });
     memory.personClaim = "person-sam";
     await expect(resolveWorkspaceSession("account-other")).rejects.toMatchObject({ status: 409 } satisfies Partial<HttpError>);
+  });
+
+  it("finds the invitation of someone moved to the live setup before first opening the app", async () => {
+    expect((await resolveWorkspaceSession("moved-sam")).session).toMatchObject({ accountId: "moved-sam", personId: "person-sam", role: "member" });
+    await expect(resolveWorkspaceSession("moved-nobody")).rejects.toMatchObject({ status: 403 });
   });
 
   it("retries one ETag race and applies a mutation once", async () => {

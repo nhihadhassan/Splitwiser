@@ -68,6 +68,13 @@ Both settings need a redeploy to take effect.
 - `SPLITWISER_MIN_BUILD=<YYYYMMDDHHMM>` stops versions older than that UTC build number from saving. People are asked to update and their changes stay queued. The sync status shows each device's version. Never set it higher than the build being deployed, or nobody can save.
 - `SPLITWISER_OFFLINE_APP=off` publishes a worker that deletes the saved app from each device on its next online visit and removes itself. Saved ledgers and unsent changes stay. The app is then online-only.
 
+## Moving to Clerk's live setup
+
+- `src/accountId.ts` decides which ID data is stored under. The live setup's session token must include `{"userId": "{{user.external_id || user.id}}"}`; Clerk's import puts each person's earlier ID in `external_id`. Without the claim, live sign-ins get a 503 and phones keep what they have saved.
+- Keep `SPLITWISER_OWNER_USER_ID` as it is. It stays the earlier ID.
+- Live keys don't work on `vercel.app`. Set `OLD_ADDRESS_CLERK_SECRET_KEY` and `NEXT_PUBLIC_OLD_ADDRESS_CLERK_PUBLISHABLE_KEY` together to keep the earlier keys at the old address only, and remove both when nobody needs it.
+- Before the release that uses the live keys, run `node scripts/check-account-move.mjs --owner-account <id>`. It only reads, and says whether everyone keeps their account.
+
 ## Restoring a backup
 
 Restoring replaces everyone's costs, groups and payments with an older copy. Anything saved since that copy is lost from the ledger, so download the current one first.

@@ -145,8 +145,14 @@ async function writeWorkspace(envelope: WorkspaceEnvelopeV3, stored: StoredWorks
 }
 
 async function invitedPersonId(accountId: string): Promise<string | null> {
-  const user = await clerkClient().users.getUser(accountId);
-  const value = user.publicMetadata.splitwiserPersonId;
+  const { users } = clerkClient();
+  const user = await users.getUser(accountId).catch(async (error: unknown) => {
+    if ((error as { status?: number }).status !== 404) throw error;
+    // Someone moved from Clerk's development setup is listed under a new ID there.
+    const { data } = await users.getUserList({ externalId: [accountId], limit: 1 });
+    return data[0];
+  });
+  const value = user?.publicMetadata.splitwiserPersonId;
   return typeof value === "string" && value.length <= 128 ? value : null;
 }
 

@@ -1,3 +1,5 @@
+import { accountIdFrom } from "./accountId";
+import { signInKey } from "./signInKey";
 import { noteServerVersion } from "./appShell";
 import { photoBlob, type WaitingPhoto } from "./photos";
 import type { AuthorizedSnapshot, MutationCommand, RefusalCode } from "./types";
@@ -57,8 +59,7 @@ function tokenAccountId(token: string): string | null {
   try {
     const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
     const bytes = Uint8Array.from(atob(payload), (character) => character.charCodeAt(0));
-    const { sub } = JSON.parse(new TextDecoder().decode(bytes)) as { sub?: unknown };
-    return typeof sub === "string" ? sub : null;
+    return accountIdFrom(JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>, signInKey());
   } catch {
     return null;
   }

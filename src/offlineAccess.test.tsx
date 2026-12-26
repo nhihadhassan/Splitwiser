@@ -66,6 +66,16 @@ function signIn(accountId: string) {
   };
 }
 
+/** The same person after the move to Clerk's live setup: a new Clerk ID, the earlier one kept in the token. */
+function signInMoved(sessionClaims: object | null = { sub: "user_new", userId: ALEX }) {
+  vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "pk_live_example");
+  signIn("user_new");
+  auth.current = {
+    ...auth.current, sessionClaims,
+    getToken: async () => `header.${btoa(JSON.stringify({ sub: "user_new", userId: ALEX }))}.signature`,
+  };
+}
+
 const settle = () => act(async () => { for (let turn = 0; turn < 15; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0)); });
 const render = async (path = "/") => {
   await act(async () => { root.render(<MemoryRouter initialEntries={[path]}><AuthenticatedProduct /></MemoryRouter>); });
@@ -111,7 +121,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     init.signal?.throwIfAborted();
     const token = (init.headers as Record<string, string>).Authorization.slice("Bearer ".length);
-    const accountId = (JSON.parse(atob(token.split(".")[1])) as { sub: string }).sub;
+    const claims = JSON.parse(atob(token.split(".")[1])) as { sub: string; userId?: string };
+    const accountId = claims.userId ?? claims.sub;
     const command = init.body ? JSON.parse(init.body as string) as MutationCommand : undefined;
     server.requests.push({ path, accountId, command });
     const { reject } = server;
@@ -675,5 +686,34 @@ describe("opening without sign-in", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("after the move to Clerk's live setup", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("sends what the same person queued before the move", async () => {
+    await queueOfflineExpense();
+    signInMoved();
+    await reopen();
+    expect(mutations().map((request) => [request.accountId, request.command?.mutation.type])).toEqual([[ALEX, "addExpense"]]);
+    expect(saved()?.outbox).toHaveLength(0);
+    expect(browser.database.rows.has("user_new")).toBe(false);
+  });
+
+  it("treats a missing token as not known yet, never as someone else", async () => {
+    await queueOfflineExpense();
+    signInMoved(null);
+    await reopen();
+    expect(browser.text()).toContain("Opening FairShare");
+    expect(saved()?.session).toBeTruthy();
+    expect(saved()?.outbox).toHaveLength(1);
+    signInMoved();
+    await render();
+    expect(browser.text()).toContain("LEDGER");
+    // A renewal that briefly has no token must not close the ledger.
+    signInMoved(null);
+    await render();
+    expect(browser.text()).toContain("LEDGER");
   });
 });
