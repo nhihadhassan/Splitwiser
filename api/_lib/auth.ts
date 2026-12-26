@@ -74,16 +74,29 @@ export async function requireAccountId(request: Request): Promise<string> {
 }
 
 /**
+ * The live Clerk ID of someone who had an account before the move. Imported people
+ * carry the earlier ID as their external ID; someone linked by hand carries it in
+ * public metadata, which only an administrator can change and Clerk cannot search.
+ * Those links are the oldest accounts, so the first page is enough.
+ */
+async function movedUserId(clerk: ReturnType<typeof createClerkClient>, accountId: string): Promise<string | undefined> {
+  const { data: imported } = await clerk.users.getUserList({ externalId: [accountId], limit: 1 });
+  if (imported[0]) return imported[0].id;
+  const { data: oldest } = await clerk.users.getUserList({ orderBy: "+created_at", limit: 100 });
+  return oldest.find((user) => user.publicMetadata.earlierAccountId === accountId)?.id;
+}
+
+/**
  * Ends every sign-in of one person, except `keep`. Their phones notice within
  * about a minute, when the current short-lived token runs out.
  */
 export async function signOutEverywhere(accountId: string, keep?: string): Promise<void> {
   const main = clerkClient();
   // Someone moved from Clerk's development setup has a new ID there, and may still be signed in at the old address.
-  const { data: moved } = await main.users.getUserList({ externalId: [accountId], limit: 1 });
+  const movedId = await movedUserId(main, accountId);
   const secretKey = process.env.OLD_ADDRESS_CLERK_SECRET_KEY?.trim();
   const places = [
-    { clerk: main, userId: moved[0]?.id ?? accountId },
+    { clerk: main, userId: movedId ?? accountId },
     ...(secretKey ? [{ clerk: createClerkClient({ secretKey }), userId: accountId }] : []),
   ];
   for (const { clerk, userId } of places) {
