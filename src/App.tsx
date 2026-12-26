@@ -5,6 +5,7 @@ import { accountIdFrom } from "./accountId";
 import { clearOfflineAccount, lastAccount, lockOfflineAccount, rememberAccount } from "./offline";
 import { useAmountsHidden } from "./hiddenAmounts";
 import { removeAllAreas } from "./mapArea";
+import { checkNotifications, turnNotificationsOff } from "./notifications";
 import { signInKey } from "./signInKey";
 import { StoreProvider, useStore } from "./store";
 import { Layout } from "./components/Layout";
@@ -214,6 +215,7 @@ export function AuthenticatedProduct() {
     if (!userId) return;
     signingOut.current = userId;
     try {
+      await turnNotificationsOff(getToken).catch(() => undefined);
       await signOut(sessionId ? { sessionId } : undefined);
       rememberAccount(null);
       turnLockOff(userId);
@@ -222,7 +224,7 @@ export function AuthenticatedProduct() {
     } finally {
       signingOut.current = null;
     }
-  }, [sessionId, signOut, userId]);
+  }, [getToken, sessionId, signOut, userId]);
 
   const signedInRef = useRef(signedIn);
   signedInRef.current = signedIn;
@@ -231,6 +233,10 @@ export function AuthenticatedProduct() {
     if (!signedInRef.current) throw new Error("Connect to the internet to do this.");
     return getToken();
   }, [getToken]);
+
+  useEffect(() => {
+    if (signedIn && userId) void checkNotifications(userId, getSessionToken).catch(() => undefined);
+  }, [getSessionToken, signedIn, userId]);
 
   if (signedOut) return <SignedOutRoutes />;
   // An invitation needs sign-in, so it never opens someone's saved ledger.

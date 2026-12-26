@@ -122,6 +122,8 @@ export function installBrowser() {
     // Looked up on each call, so a test can swap in a clock it controls.
     setTimeout: (handler: () => void, delay?: number) => setTimeout(handler, delay),
     clearTimeout: (timer: number) => clearTimeout(timer),
+    setInterval: (handler: () => void, delay?: number) => setInterval(handler, delay),
+    clearInterval: (timer: number) => clearInterval(timer),
   };
   document.defaultView = window;
   const navigator = { onLine: true };

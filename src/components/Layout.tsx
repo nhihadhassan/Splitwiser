@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { UserButton } from "@clerk/react";
-import { matchPath, NavLink, Outlet, useLocation } from "react-router-dom";
+import { matchPath, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { hasReachedCloud, useStore } from "../store";
 import { useRefreshRates } from "../fx";
 import { balancesWith, buildLedgersByCurrency } from "../utils/balances";
@@ -45,8 +45,21 @@ export function Layout() {
     };
     refresh();
     window.addEventListener("focus", refresh);
-    return () => { live = false; window.removeEventListener("focus", refresh); };
+    const worker = "serviceWorker" in navigator ? navigator.serviceWorker : undefined;
+    worker?.addEventListener("message", refresh);
+    return () => { live = false; window.removeEventListener("focus", refresh); worker?.removeEventListener("message", refresh); };
   }, [getToken, pathname, reachedCloud]);
+  // A tapped notification, while the app was already open.
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const open = (event: MessageEvent) => {
+      const { type, url } = (event.data ?? {}) as { type?: string; url?: string };
+      if (type === "open" && url && /^\/(?!\/)/.test(url)) navigate(url);
+    };
+    navigator.serviceWorker.addEventListener("message", open);
+    return () => navigator.serviceWorker.removeEventListener("message", open);
+  }, [navigate]);
   const totalUnread = Object.values(unread).reduce((sum, count) => sum + count, 0);
 
   const friendBalances = useMemo(() => Array.from(buildLedgersByCurrency(state), ([currency, ledger]) => ({

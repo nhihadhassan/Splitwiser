@@ -4,6 +4,8 @@ import { requireAccountId } from "./_lib/auth.js";
 import { recordAccess } from "./_lib/freshness.js";
 import { errorResponse, json, methodNotAllowed, readGzipJson, readJson } from "./_lib/http.js";
 import { requireAcceptedBuild } from "./_lib/minimumBuild.js";
+import { noticeFor } from "./_lib/notices.js";
+import { notifyLater } from "./_lib/push.js";
 import { applyMutationCommand } from "./_lib/workspace.js";
 
 const COMPRESSED_MUTATION_CONTENT_TYPE = "application/vnd.splitwiser.mutation+gzip";
@@ -26,6 +28,7 @@ export default {
       const command = await readMutation(request);
       const envelope = await applyMutationCommand(accountId, command);
       const session = sessionFor(envelope, accountId);
+      notifyLater(envelope, noticeFor(envelope.state, command.mutation, session.personId), command.id);
       await recordAccess(envelope, session);
       return json(authorizedSnapshot(envelope, session));
     } catch (error) {

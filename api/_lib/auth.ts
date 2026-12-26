@@ -73,6 +73,30 @@ export async function requireAccountId(request: Request): Promise<string> {
   return accountId;
 }
 
+/**
+ * Ends every sign-in of one person, except `keep`. Their phones notice within
+ * about a minute, when the current short-lived token runs out.
+ */
+export async function signOutEverywhere(accountId: string, keep?: string): Promise<void> {
+  const main = clerkClient();
+  // Someone moved from Clerk's development setup has a new ID there, and may still be signed in at the old address.
+  const { data: moved } = await main.users.getUserList({ externalId: [accountId], limit: 1 });
+  const secretKey = process.env.OLD_ADDRESS_CLERK_SECRET_KEY?.trim();
+  const places = [
+    { clerk: main, userId: moved[0]?.id ?? accountId },
+    ...(secretKey ? [{ clerk: createClerkClient({ secretKey }), userId: accountId }] : []),
+  ];
+  for (const { clerk, userId } of places) {
+    // Ending one takes it off the list, so the first page is always the next one.
+    for (let page = 0; page < 10; page += 1) {
+      const { data } = await clerk.sessions.getSessionList({ userId, status: "active", limit: 100 });
+      const ending = data.filter((session) => session.id !== keep);
+      if (!ending.length) break;
+      await Promise.all(ending.map((session) => clerk.sessions.revokeSession(session.id)));
+    }
+  }
+}
+
 export function clerkClient() {
   return createClerkClient({
     secretKey: requiredEnvironment("CLERK_SECRET_KEY"),

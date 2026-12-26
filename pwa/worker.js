@@ -44,6 +44,36 @@ self.addEventListener("message", (event) => {
   if (event.data === "update") event.waitUntil(self.skipWaiting());
 });
 
+const windows = () => self.clients.matchAll({ type: "window", includeUncontrolled: true });
+
+// The text comes from our own server and never holds an amount.
+self.addEventListener("push", (event) => {
+  let notice = {};
+  try { notice = event.data.json(); } catch { /* Something still has to be shown. */ }
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(notice.title || "FairShare", {
+      body: notice.body || "Something changed.",
+      tag: notice.tag || "fairshare",
+      renotify: true,
+      icon: "/icon-192.png",
+      data: { url: notice.url },
+    }),
+    windows().then((open) => open.forEach((client) => client.postMessage({ type: "news" }))),
+  ]));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const wanted = new URL(event.notification.data?.url || PAGE, self.location.origin);
+  const url = wanted.origin === self.location.origin ? wanted.pathname + wanted.search : PAGE;
+  // An open window moves by itself, so nothing half typed is lost to a reload.
+  event.waitUntil(windows().then(async (open) => {
+    if (!open.length) return self.clients.openWindow(url);
+    open[0].postMessage({ type: "open", url });
+    return open[0].focus();
+  }));
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const { origin, pathname } = new URL(request.url);
