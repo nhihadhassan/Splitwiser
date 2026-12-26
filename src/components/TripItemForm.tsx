@@ -33,13 +33,13 @@ export function TripItemForm({ group, item, start, kind: firstKind, near, onClos
   const [kind, setKind] = useState(firstKind);
   const [title, setTitle] = useState(item?.title ?? start?.title ?? "");
   const [link, setLink] = useState(item?.url ?? start?.url ?? "");
-  const [address, setAddress] = useState(item?.address ?? "");
+  const [address, setAddress] = useState(item?.address ?? start?.address ?? "");
   const [notes, setNotes] = useState(item?.notes ?? "");
   const [date, setDate] = useState(item?.date ?? start?.date ?? "");
   const [endDate, setEndDate] = useState(item?.endDate ?? start?.endDate ?? "");
   const [price, setPrice] = useState(item?.priceMinor ? centsToInput(item.priceMinor) : "");
   const [currency, setCurrency] = useState(item?.currency ?? groupCurrency(state.defaultCurrency, group));
-  const [chosen, setChosen] = useState<ExpenseCategory | null>(item?.category ?? null);
+  const [chosen, setChosen] = useState<ExpenseCategory | null>(item?.category ?? start?.category ?? null);
   const [spot, setSpot] = useState(() => {
     const from = item ?? start;
     return from?.lat != null && from.lng != null ? { lat: from.lat, lng: from.lng } : null;

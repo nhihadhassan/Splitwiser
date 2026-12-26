@@ -46,6 +46,7 @@ Without `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (or the local `VITE_` compatibility 
 
 - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (Vercel Clerk integration)
 - `CLERK_SECRET_KEY`
+- `GEMINI_API_KEY` (optional; lets each person choose to have receipt photos and place screenshots read by Google Gemini. Without it the choice is not offered. `GEMINI_MODEL` overrides the default `gemini-3.8-flash`. On Google's free service, pictures may be used to improve its products and seen by reviewers)
 - `SPLITWISER_CLERK_AUTHORIZED_PARTIES`
 - `SPLITWISER_OWNER_USER_ID`
 - `SPLITWISER_APP_URL`

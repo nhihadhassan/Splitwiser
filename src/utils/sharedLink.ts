@@ -1,4 +1,5 @@
 import { isValidCalendarDate } from "./dates.js";
+import type { ExpenseCategory } from "../types.js";
 import { isWebLink } from "./webLink.js";
 
 /* Reads a pasted link, or a whole share message, on the phone. Nothing is
@@ -9,6 +10,9 @@ export interface SharedLink {
   /** Cleaned of tracking. Absent when there was only text. */
   url?: string;
   title?: string;
+  /** Only from a screenshot. */
+  address?: string;
+  category?: ExpenseCategory;
   lat?: number;
   lng?: number;
   date?: string;
