@@ -92,6 +92,7 @@ function describe(mutation: FinancialMutation, state: AppState): string {
     case "updateLinkedExpense": return `Edit “${mutation.expense.description}” from reconciliation`;
     case "deleteExpense": return `Delete “${named(item)?.description ?? "a cost"}”`;
     case "attachReceipt": return `Add a photo to “${named(item)?.description ?? "a cost"}”`;
+    case "pickItems": return `Your items in “${named(item)?.description ?? "a cost"}”`;
     case "addSettlement": return `Payment of ${formatMoney(mutation.settlement.amount, mutation.settlement.currency)}`;
     case "deleteSettlement": return "Delete a payment";
     case "confirmSettlement": return "Say a payment arrived";
@@ -173,6 +174,7 @@ export function cancelQueuedExpenseCreate(commands: MutationCommand[], commandId
       case "updateLinkedExpense":
         return mutation.expense.id !== expenseId;
       case "deleteExpense":
+      case "pickItems":
       case "attachReceipt":
         return mutation.expenseId !== expenseId;
       default:
@@ -209,6 +211,7 @@ function usedIds(mutation: FinancialMutation): Array<string | null> {
     case "updateExpense":
     case "updateLinkedExpense": return [mutation.expense.id, mutation.expense.groupId, ...mutation.expense.splits.map((split) => split.personId)];
     case "deleteExpense":
+    case "pickItems":
     case "attachReceipt": return [mutation.expenseId];
     case "addSettlement": return [mutation.settlement.groupId, mutation.settlement.fromId, mutation.settlement.toId];
     case "deleteSettlement":

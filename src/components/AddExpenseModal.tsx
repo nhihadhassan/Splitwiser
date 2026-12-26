@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { Expense, ExpenseSplit, FxSnapshot, ReceiptAttachment, SplitMethod } from "../types";
+import { MAX_PICKS, sharesFromPicks } from "../picks";
+import type { Expense, ExpenseSplit, FxSnapshot, ReceiptAttachment, ReceiptPick, SplitMethod } from "../types";
 import { useAppShell } from "../appShell";
 import { POSTCARD } from "../design/look";
 import { askGoogle, mayAskGoogle } from "../assist";
@@ -117,6 +118,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   ));
   const [method, setMethod] = useState<SplitMethod>(expense?.splitMethod === "adjustment" ? "exact" : expense?.splitMethod ?? startingMethod(defaultPeople(initialGroupId), initialGroupId));
   const [splitEdited, setSplitEdited] = useState(false);
+  const [picking, setPicking] = useState(Boolean(expense?.picks));
   const [participants, setParticipants] = useState<Set<string>>(() => {
     if (expense) return new Set(expense.splits.map((s) => s.personId));
     return defaultPeople(initialGroupId);
@@ -329,10 +331,20 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
     && expense.splits.length === activeIds.length
     && expense.splits.every((split) => activeIds.includes(split.personId)));
 
+  // 50 reais must not turn into 50 dollars because the form was still in dollars.
+  const receiptCurrency = receiptResult?.currency && currencies.includes(receiptResult.currency) ? receiptResult.currency : currency;
+
+  const foundItems = useMemo(() => receiptResult?.lineItems.filter((item) => item.cents > 0).slice(0, MAX_PICKS).map((item): ReceiptPick => ({ id: uid(), label: item.description.slice(0, 120), minor: item.cents, by: [] })) ?? [], [receiptResult]);
+  // Items only make sense in the currency they were printed in.
+  const items = foundItems.length > 1 ? (receiptCurrency === currency ? foundItems : []) : expense?.picks && (originalUnit || !originals) ? expense.picks : [];
+  const canPickItems = items.length > 0 && group !== null && group !== undefined;
+  const picks = useMemo(() => picking && canPickItems ? items : undefined, [canPickItems, foundItems, expense, picking]);
+
   // computed owes per participant for the current method
   const owes = useMemo(() => {
     if (!amountValid) return null;
-    if (keepOwedShares && expense) return new Map(expense.splits.map((split) => [split.personId, basis.owes(split)]));
+    if (keepOwedShares && expense && !expense.picks) return new Map(expense.splits.map((split) => [split.personId, basis.owes(split)]));
+    if (picks) return sharesFromPicks(amount, activeIds, picks);
     const map = new Map<string, number>();
     if (method === "equally") {
       const parts = splitEqually(amount, activeIds.length);
@@ -377,7 +389,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
     const parts = splitByWeights(amount, weights);
     activeIds.forEach((id, i) => map.set(id, parts[i]));
     return map;
-  }, [method, amount, entered, amountValid, activeIds, exact, percent, shares, expense, keepOwedShares, originalUnit]);
+  }, [method, amount, entered, amountValid, activeIds, exact, percent, shares, expense, keepOwedShares, originalUnit, picks]);
 
   const exactSum = activeIds.reduce((sum, id) => {
     const cents = parseMoney(exact[id] ?? "");
@@ -423,13 +435,13 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   }
 
   function applyEqualSplit() {
-    setSplitEdited(true);
+    setPicking(false); setSplitEdited(true);
     setMethod("equally");
     setError("");
   }
 
   function applyFullSplit(personId: string) {
-    setSplitEdited(true);
+    setPicking(false); setSplitEdited(true);
     setMethod("percentage");
     setPercent(
       Object.fromEntries(
@@ -476,8 +488,6 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   // Reading the text can take a while on an older phone, and saving does not need it.
   const preparing = scanning && !preparedReceipt;
 
-  // 50 reais must not turn into 50 dollars because the form was still in dollars.
-  const receiptCurrency = receiptResult?.currency && currencies.includes(receiptResult.currency) ? receiptResult.currency : currency;
 
   function useReceiptDetails() {
     if (!receiptResult) return;
@@ -594,7 +604,8 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
         date,
         groupId: selectedGroupId || null,
         homeCurrency: home,
-        splitMethod: keepOwedShares && expense ? expense.splitMethod : method,
+        picks,
+        splitMethod: picks ? "exact" : keepOwedShares && expense && !expense.picks ? expense.splitMethod : method,
         notes: notes.trim() || undefined,
         // A new photo joins later, once it has been sent; until then the old one stays.
         receipt: removing ? undefined : expense?.receipt,
@@ -693,6 +704,15 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
             </p>
           )}
         </div>
+      )}
+      {canPickItems && (
+        <label className="toggle-line">
+          <input type="checkbox" checked={picking} onChange={(event) => { setPicking(event.target.checked); setSplitEdited(true); }} />
+          <span>
+            Let everyone pick their own items
+            <small className="field-help">{items.length} items. Each person ticks theirs on their own phone, and until then everyone shares them.</small>
+          </span>
+        </label>
       )}
       {scanError && <p className="form-error" role="alert">{scanError}{preparedReceipt && " You can still attach the photo."}</p>}
       {(preparedReceipt || waitingPhoto || expense?.receipt) && (
@@ -934,7 +954,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
               aria-pressed={method === m.id}
               onClick={() => {
                 if (m.id !== method) {
-                  setSplitEdited(true);
+                  setPicking(false); setSplitEdited(true);
                   setMethod(m.id);
                 }
               }}
@@ -965,7 +985,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
                   inputMode="decimal"
                   placeholder="0.00"
                   value={exact[id] ?? ""}
-                  onChange={(e) => { setSplitEdited(true); setExact({ ...exact, [id]: e.target.value }); }}
+                  onChange={(e) => { setPicking(false); setSplitEdited(true); setExact({ ...exact, [id]: e.target.value }); }}
                 />
               )}
               {method === "percentage" && (
@@ -976,7 +996,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
                     inputMode="decimal"
                     placeholder="0"
                     value={percent[id] ?? ""}
-                    onChange={(e) => { setSplitEdited(true); setPercent({ ...percent, [id]: e.target.value }); }}
+                    onChange={(e) => { setPicking(false); setSplitEdited(true); setPercent({ ...percent, [id]: e.target.value }); }}
                   />
                   <span className="calc">{owes ? formatMoney(owes.get(id) ?? 0, currency) : "%"}</span>
                 </>
@@ -989,7 +1009,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
                     min="0"
                     placeholder="1"
                     value={shares[id] ?? "1"}
-                    onChange={(e) => { setSplitEdited(true); setShares({ ...shares, [id]: e.target.value }); }}
+                    onChange={(e) => { setPicking(false); setSplitEdited(true); setShares({ ...shares, [id]: e.target.value }); }}
                   />
                   <span className="calc">{owes ? formatMoney(owes.get(id) ?? 0, currency) : "—"}</span>
                 </>

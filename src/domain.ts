@@ -16,6 +16,7 @@ import {
   syncExpenseToReconciliation,
   tripIdForGroup,
 } from "./reconciliation.js";
+import { withPickedShares } from "./picks.js";
 import { convertMinor, hasOriginalSplits, identityFx, normalizedCurrency } from "./utils/currency.js";
 import { buildLedger, rawDebts, simplifyDebts } from "./utils/balances.js";
 import { isValidCalendarDate } from "./utils/dates.js";
@@ -34,6 +35,7 @@ export type MutationKind = "add" | "item" | "strict";
 export const MUTATION_KINDS: Record<FinancialMutation["type"], MutationKind> = {
   addExpense: "add",
   addSettlement: "add",
+  pickItems: "add",
   confirmSettlement: "add",
   setPayPal: "add",
   addPerson: "add",
@@ -70,6 +72,7 @@ export function targetOf(mutation: FinancialMutation): ItemRef | null {
     case "updateExpense":
     case "updateLinkedExpense": return { collection: "expenses", id: mutation.expense.id };
     case "deleteExpense":
+    case "pickItems":
     case "attachReceipt": return { collection: "expenses", id: mutation.expenseId };
     case "updateGroup": return { collection: "groups", id: mutation.group.id };
     case "deleteSettlement": return { collection: "settlements", id: mutation.settlementId };
@@ -103,6 +106,12 @@ export function receiptAfterEdit(
   if (!previous || receipt?.id === previous.id) return receipt;
   if (receipt) return receipt.createdAt < previous.createdAt ? previous : receipt;
   return mutation.type === "updateExpense" && mutation.removedReceiptId === previous.id ? undefined : previous;
+}
+
+/** Picks made since the edit was opened stay with their items. */
+function picksAfterEdit(submitted: Expense, previous: Expense): Expense["picks"] {
+  const known = new Map(previous.picks?.map((pick) => [pick.id, pick.by]));
+  return submitted.picks?.map((pick) => ({ ...pick, by: known.get(pick.id) ?? pick.by }));
 }
 
 /** Only the applied change may set lastChangeId; a value in the payload is ignored. */
@@ -274,6 +283,7 @@ function eventFor(
     case "setTripMarks":
     case "confirmSettlement":
     case "setPayPal":
+    case "pickItems":
       return null;
   }
 }
@@ -343,7 +353,7 @@ export function applyFinancialMutation(
       const homeCurrency = normalizedCurrency(mutation.expense.homeCurrency ?? groupCurrency);
       const originalCurrency = normalizedCurrency(mutation.expense.originalCurrency ?? homeCurrency);
       validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, mutation.expense.originalAmountMinor ?? mutation.expense.amount);
-      const expense = stamped({ ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor: mutation.expense.originalAmountMinor ?? mutation.expense.amount, fx: mutation.expense.fx ?? identityFx(originalCurrency, mutation.expense.date), createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }, changeId);
+      const expense = stamped(withPickedShares({ ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor: mutation.expense.originalAmountMinor ?? mutation.expense.amount, fx: mutation.expense.fx ?? identityFx(originalCurrency, mutation.expense.date), createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }), changeId);
       next = {
         ...state,
         expenses: [...state.expenses, expense],
@@ -364,7 +374,7 @@ export function applyFinancialMutation(
         ? mutation.expense.fx?.source === "identity" ? mutation.expense.fx : identityFx(originalCurrency, mutation.expense.date)
         : mutation.expense.fx ?? kept?.fx ?? identityFx(originalCurrency, mutation.expense.date);
       validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, originalAmountMinor, previous);
-      const expense = { ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor, fx, receipt: receiptAfterEdit(mutation, previous.receipt), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now };
+      const expense = withPickedShares({ ...mutation.expense, picks: picksAfterEdit(mutation.expense, previous), homeCurrency, originalCurrency, originalAmountMinor, fx, receipt: receiptAfterEdit(mutation, previous.receipt), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now });
       const saved = stamped(expense, changeId, previous);
       next = {
         ...state,
@@ -380,12 +390,28 @@ export function applyFinancialMutation(
       if (!previous) throw new Error("Expense not found.");
       const { homeCurrency, originalCurrency, kept } = resolveCurrencies(state, mutation.expense, previous);
       validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, mutation.expense.originalAmountMinor ?? kept?.originalAmountMinor ?? mutation.expense.amount, previous);
-      const expense = stamped({ ...mutation.expense, receipt: receiptAfterEdit(mutation, previous.receipt), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now }, changeId, previous);
+      const expense = stamped({ ...withPickedShares({ ...mutation.expense, picks: picksAfterEdit(mutation.expense, previous) }), receipt: receiptAfterEdit(mutation, previous.receipt), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now }, changeId, previous);
       next = {
         ...state,
         expenses: state.expenses.map((item) => item.id === expense.id ? expense : item),
         reconciliation: mutation.reconciliation,
       };
+      break;
+    }
+    case "pickItems": {
+      const previous = state.expenses.find((expense) => expense.id === mutation.expenseId);
+      if (!previous) throw new Error("Expense not found.");
+      if (!previous.picks) throw new Error("This cost is split another way now.");
+      if (!previous.splits.some((split) => split.personId === actorPersonId)) throw new Error("Only people who share this cost can pick items.");
+      const wanted = new Map(mutation.picks.map(({ id, on }) => [id, on]));
+      // The change id stays: picking never clashes with an edit, which keeps the picks it finds.
+      const saved = withPickedShares({ ...previous, picks: previous.picks.map((pick) => {
+        const on = wanted.get(pick.id);
+        if (on === undefined || pick.by.includes(actorPersonId) === on) return pick;
+        return { ...pick, by: on ? [...pick.by, actorPersonId] : pick.by.filter((id) => id !== actorPersonId) };
+      }) });
+      const expenses = state.expenses.map((item) => item === previous ? saved : item);
+      next = { ...state, expenses, reconciliation: syncExpenseToReconciliation(state.reconciliation, saved, expenses) };
       break;
     }
     case "attachReceipt": {

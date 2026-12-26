@@ -151,6 +151,15 @@ export type ExpenseCategory =
   | "entertainment"
   | "medical";
 
+export interface ReceiptPick {
+  id: string;
+  label: string;
+  /** In the currency on the receipt. */
+  minor: number;
+  /** Who had it. Shared by everyone while empty. */
+  by: string[];
+}
+
 export interface Expense {
   id: string;
   description: string;
@@ -172,6 +181,8 @@ export interface Expense {
   originalAmountMinor?: number;
   fx?: FxSnapshot;
   receiptAllocation?: ReceiptAllocation;
+  /** The lines of a receipt, for everyone to pick their own. The shares are worked out from these. */
+  picks?: ReceiptPick[];
   /** The stay or place this cost was made from. */
   tripItemId?: string;
   /** Id of the last change applied to this item. Written when the change is applied. */
@@ -506,6 +517,8 @@ export type FinancialMutation =
   | { type: "attachReceipt"; expenseId: string; receipt: ReceiptAttachment; replaces?: string }
   | { type: "updateLinkedExpense"; expense: Expense; reconciliation: ReconciliationState }
   | { type: "deleteExpense"; expenseId: string }
+  /** Says what the sender had, never anyone else. Items that are gone are skipped. */
+  | { type: "pickItems"; expenseId: string; picks: Array<{ id: string; on: boolean }> }
   | { type: "addSettlement"; settlement: Settlement }
   | { type: "deleteSettlement"; settlementId: string }
   /** The receiver says the money arrived. Never clashes, and saying it twice changes nothing. */

@@ -1465,6 +1465,35 @@
   margin-top: 10px;
 }
 
+.item-picker {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.item-picker label {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0;
+}
+
+.item-picker label > span:first-child {
+  grid-column: 1 / 3;
+}
+
+.item-picker label small {
+  display: block;
+  color: var(--mute);
+}
+
+.item-picker strong {
+  overflow-wrap: anywhere;
+}
+
 .trip-page .recap {
   /* Keeps the hidden words in each card inside the strip; loose, they widen the whole page on phones. */
   position: relative;
