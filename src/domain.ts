@@ -1,3 +1,4 @@
+import { isPayPalName } from "./utils/payPal.js";
 import type {
   AppState,
   Expense,
@@ -6,6 +7,7 @@ import type {
   Group,
   MutationCommand,
   ReceiptAttachment,
+  Person,
   Settlement,
   TripItem,
 } from "./types.js";
@@ -32,6 +34,8 @@ export type MutationKind = "add" | "item" | "strict";
 export const MUTATION_KINDS: Record<FinancialMutation["type"], MutationKind> = {
   addExpense: "add",
   addSettlement: "add",
+  confirmSettlement: "add",
+  setPayPal: "add",
   addPerson: "add",
   addGroup: "add",
   attachReceipt: "add",
@@ -174,6 +178,16 @@ function resolveCurrencies(state: AppState, expense: Expense, previous: Expense)
   return { homeCurrency, originalCurrency, kept };
 }
 
+function withoutPayPal({ payPal: _theirs, ...person }: Person): Person {
+  return person;
+}
+
+/** Whoever was paid and says so needs no second step. Someone without an account cannot be asked. */
+function receivedAtFirst(state: AppState, { toId }: Settlement, actorPersonId: string): boolean | undefined {
+  if (toId === actorPersonId) return true;
+  return state.people.find((person) => person.id === toId)?.claimed ? false : undefined;
+}
+
 function validateSettlementReferences(state: AppState, fromId: string, toId: string, groupId: string | null): void {
   const people = new Set(state.people.map((person) => person.id));
   if (fromId === toId || !people.has(fromId) || !people.has(toId)) throw new Error("Settlement participants are invalid.");
@@ -258,6 +272,8 @@ function eventFor(
     case "updateTripItem":
     case "deleteTripItem":
     case "setTripMarks":
+    case "confirmSettlement":
+    case "setPayPal":
       return null;
   }
 }
@@ -279,7 +295,7 @@ export function applyFinancialMutation(
   switch (mutation.type) {
     case "addPerson":
       if (state.people.some((person) => person.id === mutation.person.id)) return state;
-      next = { ...state, people: [...state.people, mutation.person] };
+      next = { ...state, people: [...state.people, withoutPayPal(mutation.person)] };
       break;
     case "addGroup":
       if (state.groups.some((group) => group.id === mutation.group.id)) return state;
@@ -399,9 +415,21 @@ export function applyFinancialMutation(
       const homeCurrency = normalizedCurrency(group?.homeCurrency ?? state.defaultCurrency);
       const currency = normalizedCurrency(mutation.settlement.currency ?? homeCurrency);
       if (group && currency !== homeCurrency) throw new Error("Payment currency must match the group's home currency.");
-      next = { ...state, settlements: [...state.settlements, stamped({ ...mutation.settlement, currency, createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }, changeId)] };
+      next = { ...state, settlements: [...state.settlements, stamped({ ...mutation.settlement, currency, received: receivedAtFirst(state, mutation.settlement, actorPersonId), createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }, changeId)] };
       break;
     }
+    case "confirmSettlement": {
+      const settlement = state.settlements.find((item) => item.id === mutation.settlementId);
+      if (!settlement) throw new Error("This payment was removed.");
+      if (settlement.toId !== actorPersonId) throw new Error("Only the person who was paid can confirm it.");
+      if (settlement.received) return state;
+      next = { ...state, settlements: state.settlements.map((item) => item === settlement ? { ...item, received: true } : item) };
+      break;
+    }
+    case "setPayPal":
+      if (mutation.name !== undefined && !isPayPalName(mutation.name)) throw new Error("That is not a PayPal.Me name.");
+      next = { ...state, people: state.people.map((person) => person.id === actorPersonId ? { ...withoutPayPal(person), ...(mutation.name && { payPal: mutation.name }) } : person) };
+      break;
     case "deleteSettlement":
       next = { ...state, settlements: state.settlements.filter((settlement) => settlement.id !== mutation.settlementId) };
       break;

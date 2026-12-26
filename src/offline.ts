@@ -94,6 +94,8 @@ function describe(mutation: FinancialMutation, state: AppState): string {
     case "attachReceipt": return `Add a photo to “${named(item)?.description ?? "a cost"}”`;
     case "addSettlement": return `Payment of ${formatMoney(mutation.settlement.amount, mutation.settlement.currency)}`;
     case "deleteSettlement": return "Delete a payment";
+    case "confirmSettlement": return "Say a payment arrived";
+    case "setPayPal": return "Your PayPal name";
     case "addPerson": return `Add ${mutation.person.name}`;
     case "addGroup": return `Create group “${mutation.group.name}”`;
     case "updateGroup": return `Edit group “${mutation.group.name}”`;
@@ -209,7 +211,8 @@ function usedIds(mutation: FinancialMutation): Array<string | null> {
     case "deleteExpense":
     case "attachReceipt": return [mutation.expenseId];
     case "addSettlement": return [mutation.settlement.groupId, mutation.settlement.fromId, mutation.settlement.toId];
-    case "deleteSettlement": return [mutation.settlementId];
+    case "deleteSettlement":
+    case "confirmSettlement": return [mutation.settlementId];
     case "addGroup":
     case "updateGroup": return [mutation.group.id, ...mutation.group.memberIds];
     case "deleteGroup":

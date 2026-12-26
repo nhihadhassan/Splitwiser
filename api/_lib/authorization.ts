@@ -126,6 +126,7 @@ function financialGroupIdsForMutation(state: AppState, mutation: FinancialMutati
     case "addSettlement":
       return [mutation.settlement.groupId];
     case "deleteSettlement":
+    case "confirmSettlement":
       return [state.settlements.find((settlement) => settlement.id === mutation.settlementId)?.groupId];
     case "addTripItems":
       return mutation.items.map((item) => item.groupId);
@@ -151,6 +152,8 @@ const WHO_MAY: Record<FinancialMutation["type"], "owner" | "member"> = {
   updateTripItem: "member",
   deleteTripItem: "member",
   setTripMarks: "member",
+  confirmSettlement: "member",
+  setPayPal: "member",
   addPerson: "owner",
   addGroup: "owner",
   updateGroup: "owner",
@@ -196,7 +199,7 @@ export function authorizeMutation(
       if (fromId !== session.personId && toId !== session.personId) throw new HttpError(403, "You cannot change this settlement.", "forbidden");
       if (!visible.has(fromId) || !visible.has(toId)) throw new HttpError(403, "You cannot record a payment with this person.", "forbidden");
     }
-    if (mutation.type === "deleteSettlement") {
+    if (mutation.type === "deleteSettlement" || mutation.type === "confirmSettlement") {
       const settlement = envelope.state.settlements.find((item) => item.id === mutation.settlementId);
       if (!settlement || (settlement.fromId !== session.personId && settlement.toId !== session.personId)) {
         throw new HttpError(403, "You cannot change this settlement.", "forbidden");

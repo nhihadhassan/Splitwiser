@@ -9,6 +9,7 @@ import { preloadAddExpenseModal } from "./DeferredAddExpenseModal";
 import { NavIcon, SignOutIcon } from "./Icons";
 import { canInstall } from "./InstallModal";
 import { Modal } from "./Modal";
+import { PayPalModal } from "./PayPalModal";
 
 const TAB_ART: Record<TripView, string> = {
   trip: "M4 8h16v11H4zM9 8V5h6v3M8 8v11M16 8v11",
@@ -79,6 +80,7 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
   const { peopleById, currentPersonId, session, requestSignOut } = useStore();
   const { key } = useLocation();
   const [openedAt, setOpenedAt] = useState<string | null>(null);
+  const [payPal, setPayPal] = useState(false);
   const me = peopleById.get(currentPersonId);
   const close = () => setOpenedAt(null);
   const choose = (action: () => void) => () => { close(); action(); };
@@ -96,12 +98,14 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
             <Link to="/activity" onClick={close}><NavIcon type="activity" /> Activity {unread > 0 && <span className="unread-badge">{unread}<span className="sr-only"> unread</span></span>}</Link>
             {session.capabilities.manageInvites && <button type="button" onClick={choose(onInvite)}><NavIcon type="groups" /> Invitations</button>}
             {session.capabilities.reconcile && <Link to="/reconciliation" onClick={close}><NavIcon type="reconciliation" /> Reconciliation</Link>}
+            <button type="button" onClick={choose(() => setPayPal(true))}><NavIcon type="settlements" /> How friends pay you</button>
             {canInstall() && <button type="button" onClick={choose(onInstall)}><NavIcon type="overview" /> Add to your phone</button>}
             {session.accountId !== "local-owner" && <AccountItem onChoose={close} />}
             {requestSignOut && <button type="button" onClick={choose(requestSignOut)}><span className="nav-mark"><SignOutIcon /></span> Sign out</button>}
           </div>
         </Modal>
       )}
+      {payPal && <PayPalModal onClose={() => setPayPal(false)} />}
     </>
   );
 }

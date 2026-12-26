@@ -1,5 +1,6 @@
 import type { FinancialMutation } from "../../src/types.js";
 import { isValidCalendarDate } from "../../src/utils/dates.js";
+import { isPayPalName } from "../../src/utils/payPal.js";
 import { isWebLink } from "../../src/utils/webLink.js";
 import { HttpError } from "./http.js";
 
@@ -176,6 +177,8 @@ export function validateMutation(value: FinancialMutation): void {
     case "deleteExpense": return required(mutation.expenseId, "expense id");
     case "addSettlement": return settlement(mutation.settlement);
     case "deleteSettlement": return required(mutation.settlementId, "payment id");
+    case "confirmSettlement": return required(mutation.settlementId, "payment id");
+    case "setPayPal": return optional(mutation.name, "PayPal.Me name", (v, f) => check(isPayPalName(v), f));
     case "setTripStatus":
       required(mutation.groupId, "group id");
       return check(mutation.status === "open" || mutation.status === "closed", "status");

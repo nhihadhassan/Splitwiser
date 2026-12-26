@@ -39,6 +39,8 @@ export interface Person {
   color: string;
   avatarUrl?: string;
   claimed?: boolean;
+  /** Their PayPal.Me name. Only they can set it. */
+  payPal?: string;
 }
 
 export interface Group {
@@ -180,6 +182,8 @@ export interface Settlement {
   updatedAt?: number;
   updatedBy?: string;
   currency?: CurrencyCode;
+  /** false: waiting for the receiver to say it arrived. true: they said so. Absent on payments from before this existed, or to someone without an account. */
+  received?: boolean;
   /** Id of the last change applied to this item. Written when the change is applied. */
   lastChangeId?: string;
 }
@@ -495,6 +499,10 @@ export type FinancialMutation =
   | { type: "deleteExpense"; expenseId: string }
   | { type: "addSettlement"; settlement: Settlement }
   | { type: "deleteSettlement"; settlementId: string }
+  /** The receiver says the money arrived. Never clashes, and saying it twice changes nothing. */
+  | { type: "confirmSettlement"; settlementId: string }
+  /** Sets or removes the sender's own PayPal.Me name. */
+  | { type: "setPayPal"; name?: string }
   | { type: "setTripStatus"; groupId: string; status: "open" | "closed"; reason?: string; allowUnreconciled?: boolean }
   | { type: "updateReconciliation"; reconciliation: ReconciliationState }
   | { type: "addTripItems"; items: TripItem[] }
