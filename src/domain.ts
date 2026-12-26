@@ -314,7 +314,7 @@ export function applyFinancialMutation(
       );
       if (removedMemberHasHistory) throw new Error("Members with expense or payment history cannot be removed from the group.");
       const hasFinancialHistory = state.expenses.some((expense) => expense.groupId === previous.id) || state.settlements.some((settlement) => settlement.groupId === previous.id);
-      const group = stamped({ ...mutation.group, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? previous.homeCurrency ?? state.defaultCurrency), createdAt: previous.createdAt, createdBy: previous.createdBy }, changeId, previous);
+      const group = stamped({ ...mutation.group, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? previous.homeCurrency ?? state.defaultCurrency), dailyBudget: mutation.group.dailyBudget ?? previous.dailyBudget, createdAt: previous.createdAt, createdBy: previous.createdBy }, changeId, previous);
       if (hasFinancialHistory && group.homeCurrency !== normalizedCurrency(previous.homeCurrency ?? state.defaultCurrency)) throw new Error("A group's home currency locks after its first expense or settlement.");
       next = { ...state, groups: state.groups.map((item) => item.id === group.id ? group : item) };
       break;
