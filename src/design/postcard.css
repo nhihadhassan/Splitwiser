@@ -1994,10 +1994,14 @@
   gap: 12px;
 }
 
+.day-budget-form {
+  display: grid;
+  gap: 10px;
+}
+
 .day-budget-start {
   display: grid;
   gap: 6px;
-  margin-bottom: 14px;
 }
 
 .day-budget-row {

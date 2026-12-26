@@ -26,7 +26,7 @@ export function DailyBudgetCard({ group, expenses }: { group: Group; expenses: E
     return (
       <section className="day-budget" aria-label="Daily budget">
         <p><strong>What should a day cost?</strong> Set the least each person should plan on.</p>
-        <button type="button" className="btn btn-secondary" onClick={() => setEditing(true)}>Set a daily budget</button>
+        <button type="button" className="btn btn-primary" onClick={() => setEditing(true)}>Set a daily budget</button>
         {editing && <DailyBudgetForm group={group} onClose={() => setEditing(false)} />}
       </section>
     );
