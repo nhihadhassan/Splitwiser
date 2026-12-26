@@ -3,12 +3,15 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { accountIdFrom } from "./accountId";
 import { clearOfflineAccount, lastAccount, lockOfflineAccount, rememberAccount } from "./offline";
+import { useAmountsHidden } from "./hiddenAmounts";
 import { signInKey } from "./signInKey";
 import { StoreProvider, useStore } from "./store";
 import { Layout } from "./components/Layout";
 import { MovedNotice } from "./components/MovedNotice";
 import { SiteFooter } from "./components/SiteFooter";
 import { TripScene } from "./components/TripScene";
+import { turnLockOff } from "./appLock";
+import { AppLock } from "./components/AppLock";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { POSTCARD } from "./design/look";
 import { SCENE_COLOR } from "./design/scenes";
@@ -69,7 +72,9 @@ function ProductRoutes() {
   return (
     <>
       <PrivateTitle />
-      <Routes>
+      <AppLock />
+      {/* Redraws every amount at once when they are hidden or shown. */}
+      <Routes key={String(useAmountsHidden())}>
         <Route element={<Layout />}>
           <Route path="/" element={POSTCARD ? <HomePage /> : <Dashboard />} />
           <Route path="/activity" element={<LazyPage><ActivityPage /></LazyPage>} />
@@ -210,6 +215,7 @@ export function AuthenticatedProduct() {
     try {
       await signOut(sessionId ? { sessionId } : undefined);
       rememberAccount(null);
+      turnLockOff(userId);
       await clearOfflineAccount(userId).catch(() => undefined);
     } finally {
       signingOut.current = null;

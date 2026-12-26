@@ -24,6 +24,7 @@ All colours, type, corners and motion are settings at the top of `src/design/pos
 - Tabs: Trip, Places, add, Balances, Chat. Groups that are not trips have Home and Costs instead of Trip and Places. A trip's costs open from **All costs** on its first page. The tabs follow the open group. Everything else is behind the person's face, top right.
 - Settling up: **Pay** opens a sheet with the amount, e-Transfer email and message to copy, and PayPal when the receiver added their PayPal.Me name. Opening or copying never records anything. A payment to someone with an account waits until they tap **I got it**. Balances count it straight away. The first time a phone sees a group go from owing to all square, it gets the confetti.
 - Recap: once a trip is closed or its last day has passed, Recap takes the Chat tab and links to the chat. Cards are worked out from the trip, drawn as pictures on the phone and never uploaded. Amounts stay off until switched on.
+- Hide amounts: the eye beside the person's face turns every shown amount into dots, on this phone, until it is tapped again. Screens where an amount is being typed or paid keep the real one. App lock, in the person's menu, asks the phone for a face, fingerprint or passcode on opening and after a minute away. It hides the app; it does not encrypt what is saved.
 - Dialogs are sheets from the bottom on phones, and lift above the keyboard.
 - Wide screens keep the side list and show the tabs under the poster.
 - Tabs live in the address (`/groups/<id>?view=balances`), so a refresh and old links work.

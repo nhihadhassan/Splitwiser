@@ -10,6 +10,7 @@ import "./cloud.css";
 import "./design/fonts.css";
 import "./design/postcard.css";
 import { applyLook } from "./design/look";
+import { startHiddenAmounts } from "./hiddenAmounts";
 
 const legacyDestination = legacyHashDestination(
   window.location.pathname,
@@ -19,6 +20,7 @@ const legacyDestination = legacyHashDestination(
 if (legacyDestination) window.history.replaceState(null, "", legacyDestination);
 
 applyLook();
+startHiddenAmounts();
 // Outside React, so a page that fails to display can still be updated.
 startAppShell();
 

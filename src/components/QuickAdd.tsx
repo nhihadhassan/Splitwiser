@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { CurrencyCode, Group, Person } from "../types";
 import { CATEGORY_META, type SelectableExpenseCategory } from "../utils/categories";
 import { currencyLabel } from "../utils/currency";
-import { formatMoney } from "../utils/money";
+import { exactMoney as formatMoney } from "../utils/money";
 import { Avatar } from "./Avatar";
 import { CategoryIcon } from "./Icons";
 

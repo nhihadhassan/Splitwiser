@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Group } from "../types";
 import { uid, useStore } from "../store";
 import { today } from "../utils/dates";
-import { centsToInput, formatMoney } from "../utils/money";
+import { centsToInput, exactMoney as formatMoney } from "../utils/money";
 import { payPalLink } from "../utils/payPal";
 import { Modal } from "./Modal";
 import type { SettlementPrefill } from "./SettleUpModal";

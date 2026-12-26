@@ -2,7 +2,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { uid, useStore } from "../store";
 import { buildLedger, rawDebts, simplifyDebts } from "../utils/balances";
 import { groupCurrency } from "../utils/currency";
-import { centsToInput, formatMoney, parseMoney } from "../utils/money";
+import { centsToInput, exactMoney as formatMoney, parseMoney } from "../utils/money";
 import { isValidCalendarDate, today } from "../utils/dates";
 import type { CurrencyCode } from "../types";
 import { Modal } from "./Modal";

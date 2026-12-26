@@ -4,6 +4,7 @@ import { itemFor, targetOf } from "../domain";
 import { familyOf, type ParkedChange } from "../offline";
 import { photoInTheWay } from "../photos";
 import { isReaderSaved, saveReader } from "../receiptReader";
+import { maskText } from "../utils/money";
 import { useStore, type CloudStatus } from "../store";
 import { formatMoney } from "../utils/money";
 import { BackupPanel } from "./BackupPanel";
@@ -47,7 +48,7 @@ function HeldChange({ entry, dependents }: { entry: ParkedChange; dependents: nu
   const [working, setWorking] = useState(false);
   const { command, code, reason } = entry;
   const { mutation } = command;
-  const label = command.label ?? "Unsaved change";
+  const label = maskText(command.label ?? "Unsaved change");
   const current = itemFor(state, mutation) as { description?: string; name?: string; title?: string; amount?: number; homeCurrency?: string } | undefined;
   const removed = Boolean(targetOf(mutation)) && !current && (code === "clash" || code === "gone");
   const clash = code === "clash" && !removed;
