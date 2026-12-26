@@ -9,14 +9,15 @@ function loadAddExpenseModule() {
 }
 
 function getAddExpenseModule() {
-  addExpenseModule ??= loadAddExpenseModule();
+  // A failed download must not stick: the next try may have internet again.
+  addExpenseModule ??= loadAddExpenseModule().catch((error) => { addExpenseModule = undefined; throw error; });
   return addExpenseModule;
 }
 
 const LazyAddExpenseModal = lazy(getAddExpenseModule);
 
 export function preloadAddExpenseModal() {
-  void getAddExpenseModule();
+  void getAddExpenseModule().catch(() => undefined);
 }
 
 function PreparingExpenseDialog({ onClose }: Pick<AddExpenseModalProps, "onClose">) {

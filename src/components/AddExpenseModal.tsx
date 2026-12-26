@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import type { Expense, ExpenseSplit, FxSnapshot, ReceiptAttachment, SplitMethod } from "../types";
 import { useAppShell } from "../appShell";
+import { POSTCARD } from "../design/look";
 import { saveReader } from "../receiptReader";
 import { uid, useStore, type NewPhoto } from "../store";
 import { centsToInput, formatMoney, parseMoney, percentageInputsFromAmounts, splitByWeights, splitEqually } from "../utils/money";
@@ -13,6 +15,8 @@ import { useRate } from "../fx";
 import { CategoryIcon } from "./Icons";
 import { monthDay, today, yesterday } from "../utils/dates";
 import { readQuickLine } from "../utils/quickLine";
+import { hasLink } from "../utils/sharedLink";
+import { tripLink } from "../tripViews";
 import { keepUnfinishedLine, likelyGroupId, unfinishedLine } from "../quickAdd";
 import { Modal } from "./Modal";
 import { Avatar } from "./Avatar";
@@ -40,6 +44,16 @@ export interface AddExpenseModalProps {
   friendId?: string;
   /** when set, edit this expense instead of creating one */
   expense?: Expense;
+  /** a new cost made from a stay or place, with what is already known about it */
+  start?: ExpenseStart;
+}
+
+export interface ExpenseStart {
+  tripItemId: string;
+  description: string;
+  category: SelectableExpenseCategory;
+  amountMinor?: number;
+  currency?: string;
 }
 
 /** null when the result is too large to hold as cents. */
@@ -51,9 +65,10 @@ function toHome(amount: number, fx: FxSnapshot): number | null {
   }
 }
 
-export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpenseModalProps) {
+export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: AddExpenseModalProps) {
   const { state, saveExpense, peopleById, currentPersonId, getToken, session, photos } = useStore();
   const { opensOffline } = useAppShell();
+  const navigate = useNavigate();
   const fieldId = useId();
   const expenseId = useRef(expense?.id ?? "");
   const saveInProgress = useRef(false);
@@ -70,18 +85,18 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   const originals = expense && isForeign(expense) && hasOriginalSplits(expense) ? expense : undefined;
   const expenseHome = expense && expenseCurrency(state, expense);
 
-  const [description, setDescription] = useState(expense?.description ?? "");
-  const [amountText, setAmountText] = useState(expense ? centsToInput(originals?.originalAmountMinor ?? expense.amount) : "");
-  const [chosenCurrency, setChosenCurrency] = useState<string | null>(null);
+  const [description, setDescription] = useState(expense?.description ?? start?.description ?? "");
+  const [amountText, setAmountText] = useState(expense ? centsToInput(originals?.originalAmountMinor ?? expense.amount) : start?.amountMinor ? centsToInput(start.amountMinor) : "");
+  const [chosenCurrency, setChosenCurrency] = useState<string | null>(start?.amountMinor ? start.currency ?? null : null);
   // null until the person picks a way to set the rate themselves.
   const [chosenRateMode, setRateMode] = useState<"auto" | "card" | "manual" | null>(null);
   const [cardText, setCardText] = useState<string | null>(null);
   const [rateText, setRateText] = useState("");
   const [service, setService] = useState(false);
   const [category, setCategory] = useState<SelectableExpenseCategory>(
-    () => normalizeExpenseCategory(expense?.category ?? "other", expense?.description),
+    () => start?.category ?? normalizeExpenseCategory(expense?.category ?? "other", expense?.description),
   );
-  const [categoryTouched, setCategoryTouched] = useState(Boolean(expense));
+  const [categoryTouched, setCategoryTouched] = useState(Boolean(expense || start));
   const [date, setDate] = useState(expense?.date ?? today());
   const [notes, setNotes] = useState(expense?.notes ?? "");
   const [selectedGroupId, setSelectedGroupId] = useState<string>(
@@ -119,9 +134,9 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
   const [attachReceipt, setAttachReceipt] = useState(Boolean(expense?.receipt || waitingPhoto));
 
   // A new cost starts as one typed line. "All details" opens the full form with the same values.
-  const [quick, setQuick] = useState(!expense);
+  const [quick, setQuick] = useState(!expense && !start);
   const unfinishedKey = (group: string) => (friendId && !group ? `friend:${friendId}` : group);
-  const [kept, setKept] = useState(() => (expense ? "" : unfinishedLine(session.accountId, unfinishedKey(initialGroupId))));
+  const [kept, setKept] = useState(() => (expense || start ? "" : unfinishedLine(session.accountId, unfinishedKey(initialGroupId))));
   const [line, setLine] = useState("");
   const [reading, setReading] = useState(() => readLine("", initialGroupId));
 
@@ -215,12 +230,12 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
 
   // Closing by accident, or the phone closing the app, must not lose what was typed.
   useEffect(() => {
-    if (expense) return;
+    if (expense || start) return;
     keepUnfinishedLine(session.accountId, unfinishedKey(selectedGroupId), line);
   }, [line, selectedGroupId]);
 
   function forgetLine() {
-    if (!expense) keepUnfinishedLine(session.accountId, unfinishedKey(selectedGroupId), "");
+    if (!expense && !start) keepUnfinishedLine(session.accountId, unfinishedKey(selectedGroupId), "");
   }
 
   function initFromExpense(forMethod: SplitMethod): Record<string, string> {
@@ -248,7 +263,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
 
   const group = state.groups.find((g) => g.id === selectedGroupId) ?? null;
   const home = homeCurrency(selectedGroupId);
-  const currencies = [...new Set([home, ...ENTRY_CURRENCIES, ...(expense?.originalCurrency ? [normalizedCurrency(expense.originalCurrency)] : [])])];
+  const currencies = [...new Set([home, ...ENTRY_CURRENCIES, ...(expense?.originalCurrency ? [normalizedCurrency(expense.originalCurrency)] : []), ...(start?.currency ? [normalizedCurrency(start.currency)] : [])])];
 
   /** A new cost starts in the currency of the last one here, preferring the person's own. */
   function defaultCurrency(groupId: string): string {
@@ -501,7 +516,17 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
     };
   }
 
+  // A link is somewhere to go or stay, not a cost, whatever numbers are in it.
+  const isPlace = POSTCARD && quick && group?.type === "trip" && group.status !== "closed" && hasLink(line);
+
+  function saveAsPlace() {
+    forgetLine();
+    onClose();
+    navigate(tripLink(group!.id, "places"), { state: { shared: line } });
+  }
+
   async function save() {
+    if (isPlace) return saveAsPlace();
     if (saveInProgress.current || preparing) return;
     if (!description.trim()) return setError(quick ? "Say what it was for, like “Dinner 240”." : "Enter a description.");
     if (!amountValid) return setError(quick ? "Add how much it was, like “Dinner 240”." : "Enter a valid amount greater than zero.");
@@ -567,6 +592,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
         receipt: removing ? undefined : expense?.receipt,
         createdAt: expense?.createdAt ?? Date.now(),
         createdBy: expense?.createdBy ?? currentPersonId,
+        ...(start && selectedGroupId === groupId && { tripItemId: start.tripItemId }),
         ...money,
       };
       await saveExpense(expense
@@ -720,6 +746,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense }: AddExpe
             ...reading.unsure.map((name) => `Not sure who “${name}” is. Tap the faces instead.`),
             ...(reading.except.includes(payerId) ? ["Whoever paid is always part of the split."] : []),
           ]}
+          onPlace={isPlace ? saveAsPlace : undefined}
           onSplitEvenly={method === "equally" ? undefined : () => setMethod("equally")}
           onAllDetails={() => setQuick(false)}
           money={<>{serviceToggle}{quickRate}</>}

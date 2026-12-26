@@ -11,6 +11,7 @@ const EXPECTED_SPA_ROUTES = [
   "/groups",
   "/groups/:groupId",
   "/friends/:friendId",
+  "/share",
   "/settlements",
   "/reconciliation",
   "/join",

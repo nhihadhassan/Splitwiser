@@ -207,6 +207,7 @@ function addsExistingId(state: WorkspaceEnvelopeV3["state"], mutation: MutationC
     case "addSettlement": return state.settlements.some((item) => item.id === mutation.settlement.id);
     case "addPerson": return state.people.some((item) => item.id === mutation.person.id);
     case "addGroup": return state.groups.some((item) => item.id === mutation.group.id);
+    case "addTripItems": return Boolean(state.tripItems?.some((item) => mutation.items.some((added) => added.id === item.id)));
     default: return false;
   }
 }

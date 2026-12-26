@@ -14,6 +14,7 @@ import { POSTCARD } from "./design/look";
 import { SCENE_COLOR } from "./design/scenes";
 import { Dashboard } from "./pages/Dashboard";
 import { HomePage } from "./pages/HomePage";
+import { SharePage } from "./pages/SharePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { PRODUCT_ROUTE_PATHS, resolveRouteTitle, type RouteTitleContext } from "./routing";
 
@@ -75,6 +76,7 @@ function ProductRoutes() {
           <Route path="/all" element={<Navigate to="/activity?type=expense" replace />} />
           <Route path="/groups" element={<LazyPage><GroupsPage /></LazyPage>} />
           <Route path="/groups/:groupId" element={<LazyPage>{POSTCARD ? <TripPage /> : <GroupPage />}</LazyPage>} />
+          <Route path="/share" element={POSTCARD ? <SharePage /> : <Navigate to="/" replace />} />
           <Route path="/friends/:friendId" element={<LazyPage><FriendPage /></LazyPage>} />
           <Route path="/settlements" element={<Navigate to="/?view=all&settle=1" replace />} />
           <Route path="/reconciliation" element={<LazyPage><ReconciliationPage /></LazyPage>} />

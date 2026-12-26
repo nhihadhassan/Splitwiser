@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { AddExpenseModal } from "./components/AddExpenseModal";
 import { ExpenseList } from "./components/ExpenseList";
 import { applyFinancialMutation } from "./domain";
@@ -68,7 +69,7 @@ async function open(expense?: Expense) {
     photos: { waiting: [], problems: {} },
     saveExpense: async (action: { expense: Expense }) => { dispatched.push(action.expense); },
   };
-  await act(async () => root.render(<AddExpenseModal onClose={() => undefined} groupId="group-coast" expense={expense} />));
+  await act(async () => root.render(<MemoryRouter><AddExpenseModal onClose={() => undefined} groupId="group-coast" expense={expense} /></MemoryRouter>));
   if (browser.text().includes("All details")) await click("All details");
 }
 

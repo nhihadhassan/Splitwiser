@@ -31,6 +31,11 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - The app has two designs in one codebase. `src/design/look.ts` picks one when it is built: Postcard, or the earlier dark one with `SPLITWISER_LOOK=ledger`. Postcard styles apply only under `[data-look="postcard"]`, and `DESIGN.md` explains them. `GroupPage` and the old tabs in `Layout` belong to the earlier design only.
 - `/` opens the trip that matters now (`homeGroup` in `src/quickAdd.ts`). Every balance is at `/?view=all`.
 - A new cost starts as one typed line. `src/utils/quickLine.ts` reads it without a network, and the form always shows what it understood before saving. It fills in the same form state as **All details**, so both views share one path for rates, splits and saving. A line that was not saved stays in `localStorage` for that account and group until it is saved, cancelled or the person signs out.
+- Stays, places and the before-you-go list are all `tripItems` in the ledger. `src/utils/sharedLink.ts` reads a pasted link on the phone and the server never opens it, so there is no photo or price from Airbnb. Links are checked with `isWebLink` when saved and again when shown.
+- Votes and ticks are `setTripMarks`: they change only the sender's own mark and never clash. They wait 2.5 seconds so a run of taps is one storage write. The four trip item change types must stay supported, because phones may hold them unsent.
+- A cost made from a stay keeps `tripItemId`. Removing the stay leaves the cost.
+- The map (MapLibre with OpenFreeMap) and place search (Photon) load only when opened, straight from the phone, and are left out of the offline files. Neither service promises to stay up. The list works without them.
+- `/share` receives links from Android's share menu. It opens a form and never saves by itself.
 - Receipt OCR is local and suggestions are never saved without confirmation.
 - A receipt photo never holds up its cost. It waits in its own browser database (`fairshare-photos`) and is sent once every other change is saved, then joined to the cost by an `attachReceipt` change. That change leaves `lastChangeId` alone, so it cannot clash with an edit. An edit removes a photo only by naming it in `removedReceiptId`.
 - Asking to send a photo that already arrived answers `{ stored: true }`, which counts as success.

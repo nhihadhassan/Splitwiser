@@ -7,6 +7,7 @@ import type {
   MutationCommand,
   ReceiptAttachment,
   Settlement,
+  TripItem,
 } from "./types.js";
 import {
   removeExpenseFromReconciliation,
@@ -34,6 +35,10 @@ export const MUTATION_KINDS: Record<FinancialMutation["type"], MutationKind> = {
   addPerson: "add",
   addGroup: "add",
   attachReceipt: "add",
+  addTripItems: "add",
+  setTripMarks: "add",
+  updateTripItem: "item",
+  deleteTripItem: "item",
   updateExpense: "item",
   updateGroup: "item",
   deleteExpense: "item",
@@ -52,7 +57,8 @@ export function kindOf(command: Pick<MutationCommand, "mutation" | "basedOnChang
   return kind === "item" && command.basedOnChangeId === undefined ? "strict" : kind;
 }
 
-type ItemRef = { collection: "expenses" | "groups" | "settlements"; id: string };
+type ItemRef = { collection: "expenses" | "groups" | "settlements" | "tripItems"; id: string };
+type LedgerItem = Expense | Group | Settlement | TripItem;
 
 /** The existing item a change edits or removes. */
 export function targetOf(mutation: FinancialMutation): ItemRef | null {
@@ -63,14 +69,16 @@ export function targetOf(mutation: FinancialMutation): ItemRef | null {
     case "attachReceipt": return { collection: "expenses", id: mutation.expenseId };
     case "updateGroup": return { collection: "groups", id: mutation.group.id };
     case "deleteSettlement": return { collection: "settlements", id: mutation.settlementId };
+    case "updateTripItem": return { collection: "tripItems", id: mutation.item.id };
+    case "deleteTripItem": return { collection: "tripItems", id: mutation.itemId };
     default: return null;
   }
 }
 
-export function itemFor(state: AppState, mutation: FinancialMutation): Expense | Group | Settlement | undefined {
+export function itemFor(state: AppState, mutation: FinancialMutation): LedgerItem | undefined {
   const target = targetOf(mutation);
   if (!target) return undefined;
-  return (state[target.collection] as Array<Expense | Group | Settlement>).find((item) => item.id === target.id);
+  return (state[target.collection] as LedgerItem[] | undefined)?.find((item) => item.id === target.id);
 }
 
 /** The change id an edit of this item would be built on. Undefined when the item is gone. */
@@ -186,6 +194,37 @@ function validateGroupReferences(state: AppState, group: Group): void {
   }
 }
 
+export const MAX_TRIP_ITEMS = 300;
+
+const isMember = (state: AppState, groupId: string, personId: string) =>
+  state.groups.some((group) => group.id === groupId && group.memberIds.includes(personId));
+
+function tripItemProblem(state: AppState, item: TripItem): string | null {
+  if (!state.groups.some((group) => group.id === item.groupId)) return "Group was not found.";
+  if (!item.title.trim()) return "Give it a name.";
+  if ((item.lat == null) !== (item.lng == null)) return "The map position is incomplete.";
+  if (item.date && item.endDate && item.endDate <= item.date) return "Check-out must be after check-in.";
+  if (item.priceMinor != null && !(Number.isSafeInteger(item.priceMinor) && item.priceMinor > 0)) return "Enter a valid price greater than zero.";
+  return null;
+}
+
+/** Only known fields are stored, and each kind keeps only its own. */
+function tripItemFields(item: TripItem) {
+  const { id, groupId, kind, url, category, lat, lng, date, endDate } = item;
+  const stay = kind === "stay";
+  const fields = {
+    id, groupId, kind, url, date, lat, lng,
+    title: item.title.trim(),
+    address: item.address?.trim() || undefined,
+    notes: item.notes?.trim() || undefined,
+    category: kind === "place" ? category : undefined,
+    endDate: stay ? endDate : undefined,
+    priceMinor: item.priceMinor,
+    currency: item.priceMinor == null ? undefined : normalizedCurrency(item.currency ?? undefined),
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null)) as typeof fields;
+}
+
 function eventFor(
   mutation: FinancialMutation,
   actorPersonId: string,
@@ -215,6 +254,10 @@ function eventFor(
     case "addPerson":
     case "attachReceipt":
     case "updateReconciliation":
+    case "addTripItems":
+    case "updateTripItem":
+    case "deleteTripItem":
+    case "setTripMarks":
       return null;
   }
 }
@@ -271,6 +314,7 @@ export function applyFinancialMutation(
         groups: state.groups.filter((group) => group.id !== mutation.groupId),
         expenses: state.expenses.filter((expense) => expense.groupId !== mutation.groupId),
         settlements: state.settlements.filter((settlement) => settlement.groupId !== mutation.groupId),
+        ...(state.tripItems && { tripItems: state.tripItems.filter((item) => item.groupId !== mutation.groupId) }),
         reconciliation,
       };
       break;
@@ -390,6 +434,57 @@ export function applyFinancialMutation(
     case "updateReconciliation":
       next = { ...state, reconciliation: mutation.reconciliation };
       break;
+    case "addTripItems": {
+      const existing = state.tripItems ?? [];
+      const known = new Set(existing.map((item) => item.id));
+      const added: TripItem[] = [];
+      for (const item of mutation.items) {
+        if (known.has(item.id)) continue;
+        const problem = tripItemProblem(state, item);
+        if (problem) throw new Error(problem);
+        known.add(item.id);
+        // Adding a place counts as wanting to go. Nobody can vote for someone else.
+        added.push(stamped<TripItem>({ ...tripItemFields(item), votes: item.kind === "place" && isMember(state, item.groupId, actorPersonId) ? [actorPersonId] : [], doneBy: [], createdBy: actorPersonId, createdAt: now }, changeId));
+      }
+      if (!added.length) return state;
+      const tripItems = [...existing, ...added];
+      for (const groupId of new Set(added.map((item) => item.groupId))) {
+        if (tripItems.filter((item) => item.groupId === groupId).length > MAX_TRIP_ITEMS) throw new Error(`A group can keep ${MAX_TRIP_ITEMS} places and tasks. Remove some first.`);
+      }
+      next = { ...state, tripItems };
+      break;
+    }
+    case "updateTripItem": {
+      const previous = state.tripItems?.find((item) => item.id === mutation.item.id);
+      if (!previous) throw new Error("This was removed.");
+      const submitted = { ...mutation.item, groupId: previous.groupId, kind: previous.kind };
+      const problem = tripItemProblem(state, submitted);
+      if (problem) throw new Error(problem);
+      const { votes, doneBy, createdBy, createdAt } = previous;
+      const saved = stamped<TripItem>({ ...tripItemFields(submitted), votes, doneBy, createdBy, createdAt, updatedBy: actorPersonId, updatedAt: now }, changeId, previous);
+      next = { ...state, tripItems: state.tripItems!.map((item) => item === previous ? saved : item) };
+      break;
+    }
+    case "deleteTripItem":
+      next = { ...state, tripItems: state.tripItems?.filter((item) => item.id !== mutation.itemId) };
+      break;
+    case "setTripMarks": {
+      if (!isMember(state, mutation.groupId, actorPersonId)) throw new Error("Only people in this group can do that.");
+      const wanted = new Map(mutation.marks.map(({ itemId, mark, on }) => [`${mark}:${itemId}`, on]));
+      const marked = (people: string[], on: boolean | undefined) => on === undefined || people.includes(actorPersonId) === on
+        ? people
+        : on ? [...people, actorPersonId] : people.filter((id) => id !== actorPersonId);
+      next = {
+        ...state,
+        tripItems: state.tripItems?.map((item) => {
+          if (item.groupId !== mutation.groupId) return item;
+          const votes = marked(item.votes, wanted.get(`vote:${item.id}`));
+          const doneBy = marked(item.doneBy, wanted.get(`done:${item.id}`));
+          return votes === item.votes && doneBy === item.doneBy ? item : { ...item, votes, doneBy };
+        }),
+      };
+      break;
+    }
     default: {
       const unknown: never = mutation;
       throw new Error(`Unknown change type: ${(unknown as { type?: unknown }).type}.`);

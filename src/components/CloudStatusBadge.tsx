@@ -48,7 +48,7 @@ function HeldChange({ entry, dependents }: { entry: ParkedChange; dependents: nu
   const { command, code, reason } = entry;
   const { mutation } = command;
   const label = command.label ?? "Unsaved change";
-  const current = itemFor(state, mutation) as { description?: string; name?: string; amount?: number; homeCurrency?: string } | undefined;
+  const current = itemFor(state, mutation) as { description?: string; name?: string; title?: string; amount?: number; homeCurrency?: string } | undefined;
   const removed = Boolean(targetOf(mutation)) && !current && (code === "clash" || code === "gone");
   const clash = code === "clash" && !removed;
   const run = (action: (id: string) => Promise<void>) => () => {
@@ -59,7 +59,7 @@ function HeldChange({ entry, dependents }: { entry: ParkedChange; dependents: nu
     <button className={`btn ${kind}`} type="button" disabled={working} aria-label={`${text}: ${label}`} onClick={run(action)}>{text}</button>
   );
   // Only an edit has anything to put back.
-  const canAddBack = mutation.type === "updateExpense" || mutation.type === "updateGroup";
+  const canAddBack = mutation.type === "updateExpense" || mutation.type === "updateGroup" || mutation.type === "updateTripItem";
 
   return (
     <li className="held-change">
@@ -67,7 +67,7 @@ function HeldChange({ entry, dependents }: { entry: ParkedChange; dependents: nu
       {clash ? (
         <>
           <p>{mutation.type === "attachReceipt" ? "Someone else added a photo to this cost. Keep yours or theirs?" : "Someone else changed this. Keep yours or theirs?"}</p>
-          {current && mutation.type !== "attachReceipt" && <p className="held-change-note">Theirs: {current.description ?? current.name ?? "a payment"}{current.amount != null && `, ${formatMoney(current.amount, current.homeCurrency)}`}</p>}
+          {current && mutation.type !== "attachReceipt" && <p className="held-change-note">Theirs: {current.description ?? current.name ?? current.title ?? "a payment"}{current.amount != null && `, ${formatMoney(current.amount, current.homeCurrency)}`}</p>}
         </>
       ) : <p>{removed ? "Someone else removed this." : reason}</p>}
       {code === "stale" && mutation.type === "deleteGroup" && <p className="held-change-note">Trying again deletes the group with everything now in it.</p>}

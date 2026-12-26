@@ -73,6 +73,11 @@ describe("typefaces", () => {
   });
 });
 
+it("leaves the map out of the saved files, because it needs internet anyway", () => {
+  const files = filesToKeep(["assets/PlacesMap-1.js", "assets/PlacesMap-1.css", "assets/maplibre-gl-worker-1.js", "assets/PlacesView-1.js"], "postcard");
+  expect(files.filter((file) => file.startsWith("/assets/"))).toEqual(["/assets/PlacesView-1.js"]);
+});
+
 describe("the offline worker", () => {
   it("opens every page of the app without internet, and nothing else", async () => {
     const site = siteFor("1");

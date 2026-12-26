@@ -16,8 +16,11 @@ export type Look = "postcard" | "ledger";
 /** Typefaces only the other design uses. */
 const OTHER_FONTS: Record<Look, RegExp> = { postcard: /\/(?:geist|source-serif)[^/]*\.woff2$/, ledger: /\/(?:onest|unbounded)[^/]*\.woff2$/ };
 
+/** The map only works with internet, so its 400 KB are fetched when someone opens it. */
+const MAP = /\/(?:PlacesMap|maplibre)[^/]*$/;
+
 export function filesToKeep(bundled: string[], look: Look): string[] {
-  return [...STATIC_FILES, ...bundled.filter((name) => /^assets\/.+\.(?:js|css|woff2)$/.test(name) && !OTHER_FONTS[look].test(name)).map((name) => `/${name}`).sort()];
+  return [...STATIC_FILES, ...bundled.filter((name) => /^assets\/.+\.(?:js|css|woff2)$/.test(name) && !MAP.test(name) && !OTHER_FONTS[look].test(name)).map((name) => `/${name}`).sort()];
 }
 
 export function workerSource(options: { build: number; files: string[]; pages: RegExp }): string {

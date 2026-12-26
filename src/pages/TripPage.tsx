@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Avatar } from "../components/Avatar";
 import { DeferredAddExpenseModal } from "../components/DeferredAddExpenseModal";
@@ -9,18 +9,21 @@ import { Modal } from "../components/Modal";
 import { RollingMoney } from "../components/RollingMoney";
 import { SettleUpModal, type SettlementPrefill } from "../components/SettleUpModal";
 import { SocialThread } from "../components/SocialThread";
+import { currentStay, stayDates } from "../components/StayCard";
 import { TripScene } from "../components/TripScene";
 import { barColor } from "../design/look";
 import { SCENE_COLOR, sceneFor } from "../design/scenes";
 import { rememberGroup } from "../quickAdd";
 import { useStore } from "../store";
-import { tripLink, tripView, TRIP_VIEWS } from "../tripViews";
+import { tripLink, tripView, viewsFor } from "../tripViews";
 import type { Expense, Group, Settlement } from "../types";
 import { buildLedger, netBalances, rawDebts, simplifyDebts } from "../utils/balances";
 import { groupCurrency, isForeign, normalizedCurrency } from "../utils/currency";
-import { monthDay, tripDates, tripMoment } from "../utils/dates";
+import { monthDay, today, tripDates, tripMoment } from "../utils/dates";
 import { formatMoney } from "../utils/money";
 import { NotFoundPage } from "./NotFoundPage";
+
+const PlacesView = lazy(() => import("./PlacesView").then((module) => ({ default: module.PlacesView })));
 
 export function TripPage() {
   const { groupId } = useParams();
@@ -32,7 +35,7 @@ export function TripPage() {
 function Trip({ group }: { group: Group }) {
   const { state, currentPersonId, session } = useStore();
   const [search] = useSearchParams();
-  const view = tripView(search);
+  const view = tripView(search, group);
   const [switching, setSwitching] = useState(false);
   const scene = sceneFor(group);
   const closed = group.status === "closed";
@@ -78,7 +81,7 @@ function Trip({ group }: { group: Group }) {
       </header>
 
       <nav className="trip-tabs" aria-label={`${group.name} sections`}>
-        {TRIP_VIEWS.map(({ id, label }) => (
+        {viewsFor(group).map(({ id, label }) => (
           <Link key={id} to={tripLink(group.id, id)} aria-current={view === id ? "page" : undefined}>{label}</Link>
         ))}
       </nav>
@@ -86,6 +89,7 @@ function Trip({ group }: { group: Group }) {
       <div className="trip-body" key={view}>
         {closed && <p className="trip-closed">This {word} is closed, so nothing in it can change. {session.capabilities.manageAllGroups ? `Reopen it from ${word} settings if you need to.` : ""}</p>}
         {view === "trip" && <TripHome group={group} expenses={expenses} settlements={settlements} />}
+        {view === "places" && <Suspense fallback={<div className="route-loading" role="status">Opening places…</div>}><PlacesView group={group} /></Suspense>}
         {view === "costs" && <>
           <h2 className="trip-title">All costs</h2>
           <ExpenseList expenses={expenses} settlements={settlements} emptyMessage="No costs yet." readOnly={closed} openFirst={opened} />
@@ -134,6 +138,8 @@ function TripHome({ group, expenses, settlements }: { group: Group; expenses: Ex
           <div><dt>Your share</dt><dd><RollingMoney cents={yours} currency={currency} /></dd></div>
         </dl>
       </section>
+
+      <NextUp group={group} />
 
       <section aria-labelledby="latest-title">
         <div className="trip-heading">
@@ -195,6 +201,33 @@ function TripHome({ group, expenses, settlements }: { group: Group; expenses: Ex
       )}
       {adding && <DeferredAddExpenseModal groupId={group.id} onClose={() => setAdding(false)} />}
     </>
+  );
+}
+
+/** Where to sleep, and what this person still has to do before leaving. */
+function NextUp({ group }: { group: Group }) {
+  const { state, currentPersonId } = useStore();
+  if (group.type !== "trip" || group.status === "closed" || (group.endDate && group.endDate < today())) return null;
+  const items = (state.tripItems ?? []).filter((item) => item.groupId === group.id);
+  const staying = currentStay(items, today());
+  const started = Boolean(group.startDate && group.startDate <= today());
+  const left = started || !group.memberIds.includes(currentPersonId) ? 0 : items.filter((item) => item.kind === "task" && !item.doneBy.includes(currentPersonId)).length;
+  if (!staying && !left) return null;
+  return (
+    <section className="next-up" aria-label="Coming up">
+      {staying && (
+        <Link to={tripLink(group.id, "places")}>
+          <span className="activity-icon"><CategoryIcon category="lodging" size={22} /></span>
+          <span className="trip-what"><small>{staying.label}</small><strong>{staying.stay.title}</strong><small>{[stayDates(staying.stay), staying.stay.address].filter(Boolean).join(" · ")}</small></span>
+        </Link>
+      )}
+      {left > 0 && (
+        <Link to={tripLink(group.id, "places")}>
+          <span className="activity-icon next-count" aria-hidden="true">{left}</span>
+          <span className="trip-what"><strong>{left} {left === 1 ? "thing" : "things"} left before you go</strong><small>Your own list</small></span>
+        </Link>
+      )}
+    </section>
   );
 }
 

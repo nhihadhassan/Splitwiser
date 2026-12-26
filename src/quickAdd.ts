@@ -70,8 +70,8 @@ export function rememberGroup(accountId: string, groupId: string) {
 }
 
 /** The group the app opens on: today's trip, the one last opened, the next trip, then the newest. */
-export function homeGroup(state: AppState, personId: string, accountId: string): Group | undefined {
-  const open = openGroups(state, personId);
+export function homeGroup(state: AppState, personId: string, accountId: string, onlyTrips = false): Group | undefined {
+  const open = openGroups(state, personId).filter((group) => !onlyTrips || group.type === "trip");
   let last: string | null = null;
   try {
     last = localStorage.getItem(lastGroupKey(accountId));
