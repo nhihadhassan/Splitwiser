@@ -48,6 +48,60 @@ function layers(scene: Scene, wave: string): Array<[depth: number, art: ReactNod
         ))}
       </>],
     ];
+    case "snow": return [
+      [6, <circle cx="336" cy="158" r="28" fill="#fff" />],
+      [12, <path d="M-20 178c60-34 110 22 176-6s98-44 150-14 92 8 134-10v34c-44 18-90 40-136 14s-92-12-148 12-118-24-176 8z" fill="#86e0ce" />],
+      [22, <>
+        <path d="M-60 322 64 196l52 50 78-92 92 104 44-38 130 102z" fill={SEA} />
+        <path d="m64 196 52 50-22 20-20-12-20 16-22-10zM194 154l50 56-28-4-18 22-20-20-28 4z" fill="#fff" />
+      </>],
+      [38, <>
+        {ground(290, "#fff")}
+        <path d="M-20 290c80-26 150-8 230-2s150-8 230-18v70H-20z" fill="#fff" />
+        <path d="M262 300v-34l32-24 32 24v34z" fill="#ff5a3c" />
+        <path d="m252 270 42-34 42 34" fill="none" stroke={INK} strokeWidth="9" strokeLinejoin="round" />
+        <path d="M286 300v-20h16v20z" fill={INK} />
+        {[[52, 1.1], [92, 0.8], [382, 1]].map(([x, size]) => <path key={x} d="m0-62 20 30H10l16 26H4v14h-8V-6h-22l16-26h-10z" fill="#0a6b5c" transform={`translate(${x} 300) scale(${size})`} />)}
+      </>],
+    ];
+    case "desert": return [
+      [6, <circle cx="120" cy="206" r="38" fill="#fff" />],
+      [12, <path d="M-440 330v-46c150-40 260-40 420-20 90-40 170-34 250-6s140 6 230-10v82z" fill="#ff8a4c" />],
+      [22, <>
+        <path d="m150 306 96-126 96 126z" fill="#ffd98a" />
+        <path d="m246 180 96 126h-72z" fill={DEEP} />
+        <path d="m318 306 52-68 52 68z" fill="#ffd98a" />
+        <path d="m370 238 52 68h-38z" fill={DEEP} />
+      </>],
+      [38, <>
+        {ground(296, "#ffe9b8")}
+        <path d="M-20 296c70-28 130-22 210-4s150 8 250-16v64H-20z" fill="#ffe9b8" />
+        {[[64, 1], [388, 0.8]].map(([x, size]) => <path key={x} d="M-5 8v-62a5 5 0 0 1 10 0v30h9v-14a5 5 0 0 1 10 0v24H5V8zM-5-14h-19v-22a5 5 0 0 1 10 0v12h9z" fill="#0a6b5c" transform={`translate(${x} 298) scale(${size})`} />)}
+      </>],
+    ];
+    case "oldtown": return [
+      [6, <circle cx="80" cy="190" r="30" fill="#ffc917" />],
+      [12, <path d="M-440 330v-60h420v-28h50v-20h46v30h54v-44h12v-30l14-20 14 20v30h12v50h60v-36h48v24h60v-34h50v28h60v90z" fill="#fff" />],
+      [22, <>
+        <path d="M262 330V206h40v124z" fill={SEA} />
+        <path d="m256 206 26-46 26 46z" fill={DEEP} />
+        <path d="M282 160v-12" stroke={INK} strokeWidth="4" />
+        <circle cx="282" cy="228" r="11" fill="#fff" stroke={INK} strokeWidth="3" />
+        <path d="M282 221v7h5" fill="none" stroke={INK} strokeWidth="2.4" />
+        {[[4, "#ff5a3c"], [66, "#3bb9a2"], [128, "#ffc917"], [190, "#ff5a3c"], [324, "#3bb9a2"], [386, "#ffc917"]].map(([x, fill]) => (
+          <g key={x} transform={`translate(${x} 0)`}>
+            <path d="M0 330v-84h56v84z" fill={String(fill)} />
+            <path d="m-5 248 33-30 33 30z" fill={INK} />
+            <path d="M12 262h12v16H12zM33 262h12v16H33z" fill="#fff" />
+          </g>
+        ))}
+      </>],
+      [38, <>
+        {ground(300, SEA)}
+        <path d="M-20 300h460v40H-20z" fill={SEA} />
+        <path d="M-1380 314h1810" stroke="#fff" strokeWidth="5" strokeDasharray="26 34" strokeLinecap="round" />
+      </>],
+    ];
     case "city": return [
       [6, <circle cx="318" cy="150" r="42" fill="#ffc917" />],
       [12, <path d="M-20 330V214h54v-34h44v52h36v-74h40v60h52v-42h38v70h46v-56h50v36h42v-22h58v126z" fill="#fff" />],

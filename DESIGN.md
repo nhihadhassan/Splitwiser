@@ -30,6 +30,9 @@ All colours, type, corners and motion are settings at the top of `src/design/pos
 - Offline map: “Save this map for offline” keeps the streets around a trip's pins, at most 900 pieces, in its own cache (`src/mapArea.ts`), together with the map's own code. The offline worker is unchanged. “Near me” reads the position on a tap, keeps it only while the page is open and never sends it. Signing out removes every saved map.
 - Notifications: offered only when the server has its key pair, and off until a person turns them on for that phone. They never show an amount or what was written (`api/_lib/notices.ts`). They are sent after a save has been answered, so they cannot slow or fail one. While the app is open it also asks every 15 seconds whether anything changed, for five minutes after the last touch.
 - Lost a phone: anyone can sign out their other phones, and the owner can sign a friend out everywhere. The saved ledger leaves the phone when it next reaches the internet with the app open.
+- Wide screens: from 1360 px a trip's map stays beside its costs, with the trip list on the left. `N` adds a cost from any page that has the Add button.
+- Globe: Trips and groups shows every trip with a pin on a globe, drawn by the same map library. It turns until touched, and not at all when the device asks for less motion.
+- Posters: beach, peaks, snow, desert, old town, city and home, chosen from a group's icon or name (`src/design/scenes.ts`). Keep the top half clear for the name and dates.
 - Dialogs are sheets from the bottom on phones, and lift above the keyboard.
 - Wide screens keep the side list and show the tabs under the poster.
 - Tabs live in the address (`/groups/<id>?view=balances`), so a refresh and old links work.

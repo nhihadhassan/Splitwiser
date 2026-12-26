@@ -11,6 +11,7 @@ import { Modal } from "../components/Modal";
 import { SaveMapArea } from "../components/SaveMapArea";
 import { OpenLink, StayCard } from "../components/StayCard";
 import { TripItemForm } from "../components/TripItemForm";
+import { pinsFor, WIDE } from "../mapPins";
 import { distanceKm, distanceText, type Spot } from "../mapArea";
 import { uid, useStore } from "../store";
 import { tripLink } from "../tripViews";
@@ -36,7 +37,10 @@ export function PlacesView({ group }: { group: Group }) {
   const navigate = useNavigate();
   const shared = (location.state as { shared?: unknown } | null)?.shared;
   const [seenShare, setSeenShare] = useState<unknown>(null);
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useState<Open>(() => {
+    const id = new URLSearchParams(location.search).get("open");
+    return id ? { what: "place", id } : null;
+  });
   if (typeof shared === "string" && shared !== seenShare && !closed) {
     setSeenShare(shared);
     const start = readSharedLink(shared);
@@ -49,7 +53,7 @@ export function PlacesView({ group }: { group: Group }) {
   };
 
   const [line, setLine] = useState("");
-  const [showMap, setShowMap] = useState(false);
+  const [showMap, setShowMap] = useState(() => window.matchMedia?.(WIDE).matches ?? false);
   const input = useRef<HTMLInputElement>(null);
 
   const items = useMemo(() => (state.tripItems ?? []).filter((item) => item.groupId === group.id), [group.id, state.tripItems]);
@@ -168,7 +172,7 @@ export function PlacesView({ group }: { group: Group }) {
         <>
           <DeferredMap
             me={me ?? undefined}
-            pins={onMap.map((item) => ({ id: item.id, title: item.title, stay: item.kind === "stay", category: item.kind === "stay" ? "lodging" : item.category ?? "other", lat: item.lat!, lng: item.lng! }))}
+            pins={pinsFor(onMap)}
             onPin={(id) => {
               const item = items.find((entry) => entry.id === id);
               if (item) setOpen({ what: "place", id });

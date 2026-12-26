@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Confetti, useAllSquare } from "../components/AllSquare";
 import { Avatar } from "../components/Avatar";
 import { DeferredAddExpenseModal } from "../components/DeferredAddExpenseModal";
+import { DeferredMap } from "../components/DeferredMap";
 import { ExpenseList } from "../components/ExpenseList";
 import { GroupSettings } from "../components/GroupSettings";
 import { CategoryIcon, GroupBadge, PaymentIcon } from "../components/Icons";
@@ -16,6 +17,7 @@ import { currentStay, stayDates } from "../components/StayCard";
 import { TripScene } from "../components/TripScene";
 import { barColor } from "../design/look";
 import { SCENE_COLOR, sceneFor } from "../design/scenes";
+import { pinsFor, WIDE } from "../mapPins";
 import { rememberGroup } from "../quickAdd";
 import { useStore } from "../store";
 import { tripLink, tripView, viewsFor } from "../tripViews";
@@ -106,9 +108,26 @@ function Trip({ group }: { group: Group }) {
         </>}
       </div>
 
+      {view !== "places" && <SideMap group={group} />}
       {switching && <SwitchGroup current={group.id} onClose={() => setSwitching(false)} />}
     </main>
   );
+}
+
+/** On a wide screen the trip's map stays beside its costs. */
+function SideMap({ group }: { group: Group }) {
+  const { state } = useStore();
+  const navigate = useNavigate();
+  const [wide, setWide] = useState(() => window.matchMedia?.(WIDE).matches ?? false);
+  useEffect(() => {
+    const query = window.matchMedia?.(WIDE);
+    const change = () => setWide(query.matches);
+    query?.addEventListener("change", change);
+    return () => query?.removeEventListener("change", change);
+  }, []);
+  const pins = useMemo(() => pinsFor((state.tripItems ?? []).filter((item) => item.groupId === group.id)), [group.id, state.tripItems]);
+  if (!wide || !pins.length) return null;
+  return <aside className="trip-side"><DeferredMap pins={pins} onPin={(id) => navigate(tripLink(group.id, "places", id))} /></aside>;
 }
 
 /** Long enough to be seen after saving, short enough not to repeat on the next visit. */
