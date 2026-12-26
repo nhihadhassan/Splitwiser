@@ -1,10 +1,12 @@
 import { useAuth, useClerk } from "@clerk/react";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { hideAmounts, useAmountsHidden } from "../hiddenAmounts";
 import { homeGroup } from "../quickAdd";
 import { tripIsOver } from "../recap";
 import { useStore } from "../store";
 import { tripLink, tripView, type TripView } from "../tripViews";
+import { AppLockModal } from "./AppLock";
 import { Avatar } from "./Avatar";
 import { preloadAddExpenseModal } from "./DeferredAddExpenseModal";
 import { NavIcon, SignOutIcon } from "./Icons";
@@ -70,6 +72,16 @@ export function PostcardNav({ openGroupId, unread, onAdd }: { openGroupId?: stri
   );
 }
 
+/** One tap, for a phone held out on a busy street. */
+export function HideAmounts() {
+  const hidden = useAmountsHidden();
+  return (
+    <button type="button" className="hide-amounts" aria-pressed={hidden} aria-label="Hide amounts" onClick={() => hideAmounts(!hidden)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" />{hidden && <path d="M4 20 20 4" />}</svg>
+    </button>
+  );
+}
+
 function AccountItem({ onChoose }: { onChoose: () => void }) {
   const clerk = useClerk();
   const { isSignedIn } = useAuth();
@@ -83,6 +95,7 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
   const { key } = useLocation();
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const [payPal, setPayPal] = useState(false);
+  const [lock, setLock] = useState(false);
   const me = peopleById.get(currentPersonId);
   const close = () => setOpenedAt(null);
   const choose = (action: () => void) => () => { close(); action(); };
@@ -101,12 +114,14 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
             {session.capabilities.manageInvites && <button type="button" onClick={choose(onInvite)}><NavIcon type="groups" /> Invitations</button>}
             {session.capabilities.reconcile && <Link to="/reconciliation" onClick={close}><NavIcon type="reconciliation" /> Reconciliation</Link>}
             <button type="button" onClick={choose(() => setPayPal(true))}><NavIcon type="settlements" /> How friends pay you</button>
+            <button type="button" onClick={choose(() => setLock(true))}><NavIcon type="overview" /> App lock</button>
             {canInstall() && <button type="button" onClick={choose(onInstall)}><NavIcon type="overview" /> Add to your phone</button>}
             {session.accountId !== "local-owner" && <AccountItem onChoose={close} />}
             {requestSignOut && <button type="button" onClick={choose(requestSignOut)}><span className="nav-mark"><SignOutIcon /></span> Sign out</button>}
           </div>
         </Modal>
       )}
+      {lock && <AppLockModal onClose={() => setLock(false)} />}
       {payPal && <PayPalModal onClose={() => setPayPal(false)} />}
     </>
   );

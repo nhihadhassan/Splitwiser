@@ -3,7 +3,7 @@ import { applyFinancialMutation, changeIdOf, itemFor, kindOf, MUTATION_KINDS, NO
 import { CloudSyncError, isRefusal } from "./cloud";
 import { clearPhotos, countPhotos } from "./photos";
 import { forgetUnfinishedLines } from "./quickAdd";
-import { formatMoney } from "./utils/money";
+import { exactMoney as formatMoney } from "./utils/money";
 
 const DATABASE_NAME = "splitwiser-private-v3";
 const STORE_NAME = "accounts";

@@ -1,7 +1,18 @@
 /** All amounts are stored as integer cents. */
 import { currencyPrefix } from "./currency.js";
 
-export function formatMoney(cents: number, currency = "CAD"): string {
+let masked = false;
+export const HIDDEN_AMOUNT = "•••";
+export function maskAmounts(on: boolean) { masked = on; }
+
+/** For showing. Gives dots while the person is hiding amounts. */
+export const formatMoney = (cents: number, currency = "CAD"): string => masked ? HIDDEN_AMOUNT : exactMoney(cents, currency);
+
+/** Hides the amounts inside a sentence that was written earlier. */
+export const maskText = (text: string): string => masked ? text.replace(/-?(?:[A-Z]{0,3}\$|[A-Z]{3}\s?|[€£¥]\s?)?\d[\d,]*\.\d{2}(?!\d)/g, HIDDEN_AMOUNT) : text;
+
+/** Always the real amount: for saving, and for screens where it is being typed or paid. */
+export function exactMoney(cents: number, currency = "CAD"): string {
   const sign = cents < 0 ? "-" : "";
   const abs = Math.abs(cents);
   const dollars = Math.floor(abs / 100);

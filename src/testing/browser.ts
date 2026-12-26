@@ -83,6 +83,7 @@ class FakeNode {
   setAttribute(name: string, value: string) { this.attributes.set(name, String(value)); }
   getAttribute(name: string) { return this.attributes.get(name) ?? null; }
   removeAttribute(name: string) { this.attributes.delete(name); }
+  toggleAttribute(name: string, on: boolean) { if (on) this.setAttribute(name, ""); else this.removeAttribute(name); }
   addEventListener() {}
   removeEventListener() {}
   contains() { return false; }

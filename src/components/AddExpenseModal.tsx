@@ -5,7 +5,7 @@ import { useAppShell } from "../appShell";
 import { POSTCARD } from "../design/look";
 import { saveReader } from "../receiptReader";
 import { uid, useStore, type NewPhoto } from "../store";
-import { centsToInput, formatMoney, parseMoney, percentageInputsFromAmounts, splitByWeights, splitEqually } from "../utils/money";
+import { centsToInput, exactMoney as formatMoney, parseMoney, percentageInputsFromAmounts, splitByWeights, splitEqually } from "../utils/money";
 import { CATEGORIES, CATEGORY_META, guessCategory, normalizeExpenseCategory, type SelectableExpenseCategory } from "../utils/categories";
 import {
   cardRate, convertMinor, currencyLabel, currencyPrefix, ENTRY_CURRENCIES, expenseCurrency, formatRate, groupCurrency,

@@ -16,7 +16,7 @@ import { BrandMark, GroupBadge, NavIcon, SignOutIcon } from "./Icons";
 import { loadSocialUnreadSummary } from "../social";
 import { Modal } from "./Modal";
 import { POSTCARD } from "../design/look";
-import { PersonMenu, PostcardNav } from "./PostcardShell";
+import { HideAmounts, PersonMenu, PostcardNav } from "./PostcardShell";
 import { MovedNotice } from "./MovedNotice";
 import { SiteFooter } from "./SiteFooter";
 import { UpdateNotice } from "./UpdateNotice";
@@ -84,6 +84,7 @@ export function Layout() {
           </button>
         )}
         <CloudStatusBadge />
+        {POSTCARD && <HideAmounts />}
         {POSTCARD ? <PersonMenu unread={totalUnread} onInvite={() => setInviting(true)} onInstall={() => setInstalling(true)} /> : <div className="user">
           <Avatar person={me} size={26} />
           <span className="user-name">{me?.name}</span>
