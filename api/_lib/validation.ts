@@ -1,5 +1,6 @@
 import type { FinancialMutation } from "../../src/types.js";
 import { isValidCalendarDate } from "../../src/utils/dates.js";
+import { isFiscalLink } from "../../src/fiscalReceipt.js";
 import { MAX_PICKS } from "../../src/picks.js";
 import { isPayPalName } from "../../src/utils/payPal.js";
 import { isWebLink } from "../../src/utils/webLink.js";
@@ -123,6 +124,8 @@ function expense(value: unknown): void {
   optional(item.receipt, "receipt", receipt);
   optional(item.receiptAllocation, "receipt allocation", receiptAllocation);
   optional(item.tripItemId, "place", required);
+  optional(item.paidWith, "way of paying", (v, f) => check(["card", "pix", "cash", "pot"].includes(v as string), f));
+  optional(item.fiscalUrl, "receipt link", (v, f) => check(isFiscalLink(v), f));
   optional(item.picks, "items", (value) => list(value, "items", MAX_PICKS).forEach((entry) => {
     const pick = object(entry, "item");
     required(pick.id, "item id");
@@ -136,7 +139,7 @@ function tripItem(value: unknown): void {
   const item = object(value, "place");
   required(item.id, "place id");
   required(item.groupId, "group");
-  check(["stay", "place", "task"].includes(item.kind as string), "kind of place");
+  check(["stay", "place", "task", "cash"].includes(item.kind as string), "kind of place");
   required(item.title, "name");
   // Opened when tapped, so nothing but a web address may be saved.
   optional(item.url, "link", (v, f) => check(isWebLink(v), f));

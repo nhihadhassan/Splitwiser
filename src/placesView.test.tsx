@@ -142,3 +142,14 @@ it("fills in a cost made from a stay, ties it to the stay, and leaves an unfinis
   expect(unfinishedLine("account-1", "group-coast")).toBe("Taxi 12");
   await act(async () => root.unmount());
 });
+
+it.each([["task", "Edit thing to do"], ["place", "Edit place"], ["stay", "Edit stay"]] as const)("edits a %s as what it is", async (kind, title) => {
+  state.tripItems = [item("Thing", kind), item("Cash for everyone", "cash", { priceMinor: 50_000 })];
+  vi.stubGlobal("location", { ...window.location, search: "?open=Thing" });
+  const root = createRoot(browser.root);
+  await act(async () => root.render(<MemoryRouter initialEntries={["/groups/group-coast?view=places&open=Thing"]}><PlacesView group={trip()} /></MemoryRouter>));
+  expect(browser.text()).not.toContain("Cash for everyone");
+  await act(async () => browser.click("Edit"));
+  expect(browser.text()).toContain(title);
+  await act(async () => root.unmount());
+});

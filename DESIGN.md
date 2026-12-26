@@ -33,6 +33,11 @@ All colours, type, corners and motion are settings at the top of `src/design/pos
 - Wide screens: from 1360 px a trip's map stays beside its costs, with the trip list on the left. `N` adds a cost from any page that has the Add button.
 - Globe: Trips and groups shows every trip with a pin on a globe, drawn by the same map library. It turns until touched, and not at all when the device asks for less motion.
 - Posters: beach, peaks, snow, desert, old town, city and home, chosen from a group's icon or name (`src/design/scenes.ts`). Keep the top half clear for the name and dates.
+- Couvert: a fixed amount for each person, added after the 10% serviço and never part of it. Shown only while the serviço is on.
+- Cash pot: money one person took out for everyone, kept with the trip's places as kind `cash`. It never changes a balance. A cost marked “Cash pot” is paid by whoever holds the cash (`src/cashPot.ts`).
+- Pays next: during a trip, the home page names whoever is furthest behind, without the amount.
+- Official receipt: the square code on a Brazilian receipt is read on the phone. Only a real `.gov.br` receipt page is kept, and it opens only when tapped.
+- Plan another trip: copies places and to-dos into a new group. Money, dates, stays, notes, votes and who went stay behind (`src/tripTemplate.ts`).
 - Dialogs are sheets from the bottom on phones, and lift above the keyboard.
 - Wide screens keep the side list and show the tabs under the poster.
 - Tabs live in the address (`/groups/<id>?view=balances`), so a refresh and old links work.

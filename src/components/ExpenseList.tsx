@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import type { Expense, Settlement } from "../types";
+import type { Expense, Settlement, PaidWith } from "../types";
 import { photoBlob } from "../photos";
 import { useStore } from "../store";
+import { isFiscalLink } from "../fiscalReceipt";
 import { ItemPicker } from "./ItemPicker";
 import { formatMoney, splitEqually } from "../utils/money";
 import {
@@ -18,6 +19,8 @@ import { ConfirmDialog } from "./Dialog";
 type FeedItem =
   | { kind: "expense"; date: string; createdAt: number; expense: Expense }
   | { kind: "settlement"; date: string; createdAt: number; settlement: Settlement };
+
+export const PAID_WITH: Record<PaidWith, string> = { card: "card", pix: "Pix", cash: "cash", pot: "the cash pot" };
 
 export function ExpenseList({
   expenses,
@@ -271,6 +274,8 @@ export function ExpenseList({
                   </button>
                 ))}
                 {receiptError && <p className="form-error" role="status">{receiptError}</p>}
+                {e.paidWith && <p className="fx-note">Paid with {PAID_WITH[e.paidWith]}</p>}
+                {isFiscalLink(e.fiscalUrl) && <a className="receipt-link" href={e.fiscalUrl} target="_blank" rel="noopener noreferrer">Open the official receipt <span>gov.br</span></a>}
                 {e.picks && <ItemPicker expense={e} readOnly={expenseReadOnly} />}
                 <ul className="breakdown">
                   {e.splits.map((s) => {

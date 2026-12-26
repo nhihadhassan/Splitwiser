@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { cashPots } from "../cashPot";
 import { MAX_PICKS, sharesFromPicks } from "../picks";
-import type { Expense, ExpenseSplit, FxSnapshot, ReceiptAttachment, ReceiptPick, SplitMethod } from "../types";
+import type { Expense, ExpenseSplit, FxSnapshot, PaidWith, ReceiptAttachment, ReceiptPick, SplitMethod } from "../types";
 import { useAppShell } from "../appShell";
 import { POSTCARD } from "../design/look";
 import { askGoogle, mayAskGoogle } from "../assist";
@@ -74,6 +75,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   const fieldId = useId();
   const expenseId = useRef(expense?.id ?? "");
   const saveInProgress = useRef(false);
+  const newestPhoto = useRef("");
   // A photo already chosen for this cost that has not been sent yet.
   const waitingPhoto = photos.waiting.find((photo) => photo.expenseId === expense?.id);
   // Settled once: a refresh while the form is open must not move the cost or change its split.
@@ -95,6 +97,9 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   const [cardText, setCardText] = useState<string | null>(null);
   const [rateText, setRateText] = useState("");
   const [service, setService] = useState(false);
+  const [couvertText, setCouvertText] = useState("");
+  const [paidWith, setPaidWith] = useState<PaidWith | undefined>(expense?.paidWith);
+  const [fiscalUrl, setFiscalUrl] = useState(expense?.fiscalUrl);
   const [category, setCategory] = useState<SelectableExpenseCategory>(
     () => start?.category ?? normalizeExpenseCategory(expense?.category ?? "other", expense?.description),
   );
@@ -304,8 +309,11 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   // `entered` is what was typed; `amount` adds the service charge. Both are in the chosen currency.
   const entered = parseMoney(amountText);
   const withService = service && currency === "BRL";
-  const amount = withService ? entered + Math.floor((entered + 5) / 10) : entered;
-  const amountValid = Number.isSafeInteger(amount) && amount > 0;
+  const shared = withService ? entered + Math.floor((entered + 5) / 10) : entered;
+  // The couvert is a fixed amount for each person, and the 10% is not charged on it.
+  const couvert = withService && couvertText.trim() ? parseMoney(couvertText) : 0;
+  const amount = shared + couvert * activeIds.length;
+  const amountValid = Number.isSafeInteger(amount) && amount > 0 && couvert >= 0;
 
   const charged = parseMoney(chargedText);
   const typedRate = parseRate(rateText);
@@ -338,58 +346,61 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   // Items only make sense in the currency they were printed in.
   const items = foundItems.length > 1 ? (receiptCurrency === currency ? foundItems : []) : expense?.picks && (originalUnit || !originals) ? expense.picks : [];
   const canPickItems = items.length > 0 && group !== null && group !== undefined;
-  const picks = useMemo(() => picking && canPickItems ? items : undefined, [canPickItems, foundItems, expense, picking]);
+  const picks = useMemo(() => picking && canPickItems && !withService ? items : undefined, [canPickItems, foundItems, expense, picking, withService]);
 
   // computed owes per participant for the current method
-  const owes = useMemo(() => {
+  const owes = useMemo((): Map<string, number> | null => {
     if (!amountValid) return null;
     if (keepOwedShares && expense && !expense.picks) return new Map(expense.splits.map((split) => [split.personId, basis.owes(split)]));
-    if (picks) return sharesFromPicks(amount, activeIds, picks);
-    const map = new Map<string, number>();
-    if (method === "equally") {
-      const parts = splitEqually(amount, activeIds.length);
-      activeIds.forEach((id, i) => map.set(id, parts[i]));
-      return map;
-    }
-    if (method === "exact") {
-      let sum = 0;
-      for (const id of activeIds) {
-        const cents = parseMoney(exact[id] ?? "");
-        if (Number.isNaN(cents)) return null;
-        map.set(id, cents);
-        sum += cents;
+    const split = ((): Map<string, number> | null => {
+      if (picks) return sharesFromPicks(shared, activeIds, picks);
+      const map = new Map<string, number>();
+      if (method === "equally") {
+        const parts = splitEqually(shared, activeIds.length);
+        activeIds.forEach((id, i) => map.set(id, parts[i]));
+        return map;
       }
-      if (sum !== entered) return null;
-      // Service is shared in the same proportion as what each person had.
-      const shared = shareProportionally(amount, activeIds.map((id) => map.get(id)!));
-      return new Map(activeIds.map((id, i) => [id, shared[i]]));
-    }
-    if (method === "percentage") {
+      if (method === "exact") {
+        let sum = 0;
+        for (const id of activeIds) {
+          const cents = parseMoney(exact[id] ?? "");
+          if (Number.isNaN(cents)) return null;
+          map.set(id, cents);
+          sum += cents;
+        }
+        if (sum !== entered) return null;
+        // Service is shared in the same proportion as what each person had.
+        const parts = shareProportionally(shared, activeIds.map((id) => map.get(id)!));
+        return new Map(activeIds.map((id, i) => [id, parts[i]]));
+      }
+      if (method === "percentage") {
+        const weights: number[] = [];
+        let sum = 0;
+        for (const id of activeIds) {
+          const value = parsePercent(percent[id] ?? "");
+          if (!Number.isFinite(value) || value < 0) return null;
+          weights.push(value);
+          sum += value;
+        }
+        if (Math.abs(sum - 100) > 0.001) return null;
+        const parts = splitByWeights(shared, weights);
+        activeIds.forEach((id, i) => map.set(id, parts[i]));
+        return map;
+      }
+      // shares
       const weights: number[] = [];
-      let sum = 0;
       for (const id of activeIds) {
-        const value = parsePercent(percent[id] ?? "");
+        const value = Number(shares[id] ?? "1");
         if (!Number.isFinite(value) || value < 0) return null;
         weights.push(value);
-        sum += value;
       }
-      if (Math.abs(sum - 100) > 0.001) return null;
-      const parts = splitByWeights(amount, weights);
+      if (weights.every((w) => w === 0)) return null;
+      const parts = splitByWeights(shared, weights);
       activeIds.forEach((id, i) => map.set(id, parts[i]));
       return map;
-    }
-    // shares
-    const weights: number[] = [];
-    for (const id of activeIds) {
-      const value = Number(shares[id] ?? "1");
-      if (!Number.isFinite(value) || value < 0) return null;
-      weights.push(value);
-    }
-    if (weights.every((w) => w === 0)) return null;
-    const parts = splitByWeights(amount, weights);
-    activeIds.forEach((id, i) => map.set(id, parts[i]));
-    return map;
-  }, [method, amount, entered, amountValid, activeIds, exact, percent, shares, expense, keepOwedShares, originalUnit, picks]);
+    })();
+    return split && couvert ? new Map([...split].map(([id, share]) => [id, share + couvert])) : split;
+  }, [method, amount, entered, amountValid, activeIds, exact, percent, shares, expense, keepOwedShares, originalUnit, picks, shared, couvert]);
 
   const exactSum = activeIds.reduce((sum, id) => {
     const cents = parseMoney(exact[id] ?? "");
@@ -469,8 +480,13 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
         return;
       }
       // The photo is worth keeping even when its text cannot be read.
-      setPreparedReceipt({ ...prepared, fileName: file.name, id: uid() });
+      const photoId = uid();
+      newestPhoto.current = photoId;
+      setPreparedReceipt({ ...prepared, fileName: file.name, id: photoId });
       setAttachReceipt(true);
+      // Extra only: a receipt without a code, or one that cannot be read, changes nothing.
+      setFiscalUrl(undefined);
+      void import("../fiscalReceipt").then(({ fiscalLinkIn }) => fiscalLinkIn(prepared.blob)).then((link) => { if (link && newestPhoto.current === photoId) setFiscalUrl(link); }).catch(() => undefined);
       const byGoogle = session.capabilities.readPictures && getToken && navigator.onLine && mayAskGoogle(session.accountId)
         ? await askGoogle("receipt", prepared.blob, getToken).then(({ receipt }) => receipt, () => null)
         : null;
@@ -601,6 +617,8 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
         id: expenseId.current,
         description: description.trim(),
         category,
+        paidWith,
+        fiscalUrl,
         date,
         groupId: selectedGroupId || null,
         homeCurrency: home,
@@ -641,8 +659,35 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
           10% serviço
         </label>
       )}
-      {withService && amountValid && <p className="service-total">Total with service: <strong>{formatMoney(amount, currency)}</strong></p>}
+      {withService && (
+        <label className="split-line couvert-line">
+          <span className="name">Couvert per person <small className="field-help">Music or bread, if they charge it</small></span>
+          <input type="text" inputMode="decimal" placeholder="0.00" value={couvertText} onChange={(event) => setCouvertText(event.target.value)} />
+        </label>
+      )}
+      {withService && amountValid && <p className="service-total">Total{couvert > 0 ? " with service and couvert" : " with service"}: <strong>{formatMoney(amount, currency)}</strong></p>}
     </>
+  );
+  const pot = selectedGroupId ? cashPots(state, selectedGroupId).find((item) => item.currency === currency) : undefined;
+  const holder = pot?.holders.find((item) => activeIds.includes(item.personId) && item.left > 0) ?? pot?.holders[0];
+  function payWith(way: PaidWith) {
+    setPaidWith(paidWith === way ? undefined : way);
+    if (way !== "pot" || paidWith === "pot" || !holder) return;
+    // The cash still belongs to whoever took it out, so spending it is them paying.
+    setPayerId(holder.personId);
+    if (!participants.has(holder.personId)) setParticipants(new Set([...participants, holder.personId]));
+  }
+  const waysToPay: Array<[PaidWith, string]> = [["card", "Card"], ["pix", "Pix"], ["cash", "Cash"], ...(pot || paidWith === "pot" ? [["pot", "Cash pot"] as [PaidWith, string]] : [])];
+  const paidWithChips = (
+    <div className="field">
+      <span className="field-label" id={`${fieldId}-paid-with`}>Paid with</span>
+      <div className="chip-row" role="group" aria-labelledby={`${fieldId}-paid-with`}>
+        {waysToPay.map(([way, label]) => <button key={way} type="button" className={`chip ${paidWith === way ? "on" : ""}`} aria-pressed={paidWith === way} onClick={() => payWith(way)}>{label}</button>)}
+      </div>
+      {paidWith === "pot" && pot && holder && payerId === holder.personId && (
+        <small className="field-help">{holder.personId === currentPersonId ? "Your" : `${peopleById.get(holder.personId)?.name ?? "Someone"}'s`} cash, {formatMoney(Math.max(0, holder.left), currency)} left before this.</small>
+      )}
+    </div>
   );
   const ratePanel = foreign && (
     <div className="fx-panel">
@@ -705,6 +750,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
           )}
         </div>
       )}
+      {fiscalUrl && <a className="receipt-link" href={fiscalUrl} target="_blank" rel="noopener noreferrer">Open the official receipt <span>gov.br</span></a>}
       {canPickItems && (
         <label className="toggle-line">
           <input type="checkbox" checked={picking} onChange={(event) => { setPicking(event.target.checked); setSplitEdited(true); }} />
@@ -777,7 +823,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
           onPlace={isPlace ? saveAsPlace : undefined}
           onSplitEvenly={method === "equally" ? undefined : () => setMethod("equally")}
           onAllDetails={() => setQuick(false)}
-          money={<>{serviceToggle}{quickRate}</>}
+          money={<>{serviceToggle}{pot && pot.left > 0 && paidWithChips}{quickRate}</>}
           photoButton={receiptPicker}
           photo={(receiptResult || scanError || preparedReceipt) && <div className="field receipt-field">{receiptDetails}</div>}
         />
@@ -819,6 +865,8 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
       </div>
 
       {ratePanel}
+
+      {paidWithChips}
 
       <div className="field">
         <span className="field-label" id={`${fieldId}-participants`}>People</span>

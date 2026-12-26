@@ -15,7 +15,7 @@ import { Modal } from "./Modal";
 
 export const PLACE_CATEGORIES: ExpenseCategory[] = ["food", "drinks", "sightseeing", "activities", "shopping", "other"];
 
-const TITLES: Record<TripItemKind, string> = { stay: "stay", place: "place", task: "thing to do" };
+const TITLES: Record<Exclude<TripItemKind, "cash">, string> = { stay: "stay", place: "place", task: "thing to do" };
 
 /** Shows everything understood from a link before it is saved. Nothing is fetched from the link. */
 export function TripItemForm({ group, item, start, kind: firstKind, near, onClose }: {
@@ -23,7 +23,7 @@ export function TripItemForm({ group, item, start, kind: firstKind, near, onClos
   /** Editing this one. */
   item?: TripItem;
   start?: SharedLink;
-  kind: TripItemKind;
+  kind: Exclude<TripItemKind, "cash">;
   /** Where the rest of the trip is, to search nearby first. */
   near?: { lat: number; lng: number };
   onClose: () => void;

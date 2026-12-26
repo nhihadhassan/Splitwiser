@@ -22,7 +22,7 @@ const count = (total: number, one: string, many = `${one}s`) => `${total} ${tota
 export function recapCards(state: AppState, group: Group, you?: string): RecapCard[] {
   const costs = state.expenses.filter((item) => item.groupId === group.id);
   const items = (state.tripItems ?? []).filter((item) => item.groupId === group.id);
-  if (costs.length === 0 && items.every((item) => item.kind === "task")) return [];
+  if (costs.length === 0 && items.every((item) => item.kind === "task" || item.kind === "cash")) return [];
   const currency = groupCurrency(state.defaultCurrency, group);
   const name = (id?: string) => state.people.find((person) => person.id === id)?.name ?? "Someone";
   const cards: RecapCard[] = [];

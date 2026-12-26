@@ -227,6 +227,7 @@ function tripItemProblem(state: AppState, item: TripItem): string | null {
   if (!item.title.trim()) return "Give it a name.";
   if ((item.lat == null) !== (item.lng == null)) return "The map position is incomplete.";
   if (item.date && item.endDate && item.endDate <= item.date) return "Check-out must be after check-in.";
+  if (item.kind === "cash" && item.priceMinor == null) return "Enter how much was taken out.";
   if (item.priceMinor != null && !(Number.isSafeInteger(item.priceMinor) && item.priceMinor > 0)) return "Enter a valid price greater than zero.";
   return null;
 }
@@ -511,6 +512,7 @@ export function applyFinancialMutation(
     case "updateTripItem": {
       const previous = state.tripItems?.find((item) => item.id === mutation.item.id);
       if (!previous) throw new Error("This was removed.");
+      if (previous.kind === "cash") throw new Error("Remove this cash and add it again.");
       const submitted = { ...mutation.item, groupId: previous.groupId, kind: previous.kind };
       const problem = tripItemProblem(state, submitted);
       if (problem) throw new Error(problem);
@@ -520,6 +522,7 @@ export function applyFinancialMutation(
       break;
     }
     case "deleteTripItem":
+      if (state.tripItems?.some((item) => item.id === mutation.itemId && item.kind === "cash" && item.createdBy !== actorPersonId)) throw new Error("Only the person who took out this cash can remove it.");
       next = { ...state, tripItems: state.tripItems?.filter((item) => item.id !== mutation.itemId) };
       break;
     case "setTripMarks": {

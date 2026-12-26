@@ -1520,6 +1520,65 @@
   overflow-wrap: anywhere;
 }
 
+.trip-page .pays-next {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.pays-next small {
+  display: block;
+  color: var(--soft);
+}
+
+.couvert-line .name {
+  display: block;
+}
+
+.couvert-line .name small {
+  display: block;
+  color: var(--soft);
+  font-size: 14px;
+}
+
+.couvert-line input {
+  min-height: 44px;
+}
+
+.cash-pot-card {
+  border-radius: 20px;
+  padding: 16px 18px;
+  margin-top: 10px;
+  background: var(--card);
+}
+
+.cash-pot-card strong {
+  font-size: 22px;
+}
+
+.cash-pot summary {
+  min-height: 44px;
+  padding: 12px 0;
+}
+
+.cash-taken li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.cash-taken li span {
+  flex: 1;
+}
+
+.recap-again {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+}
+
 .trip-page .recap {
   /* Keeps the hidden words in each card inside the strip; loose, they widen the whole page on phones. */
   position: relative;
